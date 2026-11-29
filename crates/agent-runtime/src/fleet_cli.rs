@@ -439,6 +439,8 @@ mod tests {
             status: status.into(),
             requested_by: Vec::new(),
             approved_by: String::new(),
+            pr_created_at_ms: 0,
+            reviewed_at_ms: 0,
         }
     }
 

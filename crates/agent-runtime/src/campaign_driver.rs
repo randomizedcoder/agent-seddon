@@ -182,6 +182,7 @@ mod tests {
                 target_branch: String::new(),
                 draft: false,
                 head_sha: String::new(),
+                created_at_ms: 0,
             })
         }
         async fn list_prs(&self, _page: u32) -> agent_core::Result<Page<PullRequest>> {

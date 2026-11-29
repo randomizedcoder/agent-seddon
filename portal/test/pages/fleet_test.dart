@@ -931,6 +931,49 @@ void main() {
           expect(tester.takeException(), isNull);
           await robot.settle();
 
+        case 'positive_times_shown':
+          final nowMs = DateTime.now().millisecondsSinceEpoch;
+          const hour = 3600000;
+          fake.listReviewsResponse = reviews([
+            summary(id: 'r1')
+              ..prCreatedAtMs = Int64(nowMs - 51 * hour)
+              ..reviewedAtMs = Int64(nowMs - 3 * hour)
+          ]);
+          fake.getReviewResponse = body('# Draft body');
+          await robot.load();
+          expect(robot.textShown('opened 2d 3h ago'), isTrue,
+              reason: 'the list row says how old the PR is');
+          await robot.selectReview('r1');
+          expect(robot.exists('fleet.detail.times'), isTrue);
+          expect(robot.textShown('(2d 3h ago) · reviewed '), isTrue);
+          expect(robot.textShown('UTC (3h ago)'), isTrue);
+          await robot.settle();
+
+        case 'corner_old_draft_has_no_times':
+          fake.listReviewsResponse = reviews([summary(id: 'r1')]);
+          fake.getReviewResponse = body('# Draft body');
+          await robot.load();
+          expect(robot.textShown('opened '), isFalse);
+          await robot.selectReview('r1');
+          expect(robot.detailLoaded, isTrue);
+          expect(robot.exists('fleet.detail.times'), isFalse);
+          await robot.settle();
+
+        case 'adversarial_hostile_times_hidden':
+          fake.listReviewsResponse = reviews([
+            summary(id: 'r1')
+              ..prCreatedAtMs = Int64.MAX_VALUE
+              ..reviewedAtMs = Int64(8640000000000001)
+          ]);
+          fake.getReviewResponse = body('# Draft body');
+          await robot.load();
+          await robot.selectReview('r1');
+          expect(robot.detailLoaded, isTrue);
+          expect(robot.exists('fleet.detail.times'), isFalse);
+          expect(robot.textShown('opened '), isFalse);
+          expect(tester.takeException(), isNull);
+          await robot.settle();
+
         case 'positive_select_loads_detail':
           fake.listReviewsResponse = reviews([summary(id: 'r1')]);
           fake.getReviewResponse = body('# Draft body');

@@ -74,6 +74,9 @@ message ReviewMeta {
   string head_rev = 3;
   uint32 total_ms = 4;
   repeated ReviewCollectorStatus collectors = 5;
+  // When the reviewed PR was opened, Unix milliseconds from the forge; 0 for a branch
+  // review or when the forge didn't say.
+  uint64 pr_created_at_ms = 6;
 }
 
 message ReviewChangedFile {

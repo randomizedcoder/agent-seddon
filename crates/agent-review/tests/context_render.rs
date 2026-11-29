@@ -29,6 +29,7 @@ fn facts(files: Vec<ChangedFile>, commits: Vec<ReviewCommit>) -> ReviewFacts {
             head_rev: "bbb".into(),
             total_ms: 5,
             collectors: vec![],
+            pr_created_at_ms: 0,
         },
         change: ChangeSet {
             base_rev: "aaa".into(),

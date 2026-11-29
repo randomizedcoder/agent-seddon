@@ -243,6 +243,25 @@ exec collectors, tenant-tagged review tables) so that track's enforcement is dro
     `user(nudge)`, no assistant between) through the Anthropic conversion, which coalesces
     consecutive same-role turns today.
 
+- **Each draft says when its PR was opened and when it was reviewed (follow-up PR,
+  2026-11-28).** Asked for while reading nixpkgs drafts: a review of a weeks-old PR reads
+  differently from a fresh one. The first of three PRs; the condensed postable review (per
+  [`03-condensed-review.md`](../review-graph/03-condensed-review.md)) and its portal tab follow.
+  - **Wire:** the forges parse `created_at` (Bitbucket `created_on`) with a new strict
+    RFC 3339 parser, `agent_core::utc_time` (no date crate). `PullRequest.created_at_ms` →
+    `ReviewMeta.pr_created_at_ms` (grounding's `pr_base` already fetches the PR) → the draft
+    row and `ReviewSummary` 14/15 with `reviewed_at_ms`. All additive (`buf breaking` passes;
+    ClickHouse `ADD COLUMN IF NOT EXISTS`); 0 means unknown.
+  - **Draft `.md`:** `- PR opened: <UTC> (<age> before the review)` and `- Reviewed: <UTC>`
+    above the review time. The age is rounded to the nearest hour.
+  - **Portal:** the detail header computes the ages from now; each list row shows
+    `opened 5d 3h ago`. The `review_fleet.pb.dart` fields are added by hand in the existing
+    codegen style (as in #700); the newer generator's output needs a newer protobuf runtime.
+  - **Tests:** `utc_time` tables (offsets, fractions, leap seconds, invalid dates, pre-1970,
+    oversized input), `draft_times_cases`, the forges' `created_at_cases`, the wire round
+    trips, and `review_times_test.dart` (adversarial: max uint64, negative, past
+    `DateTime`'s range).
+
 ## Decisions of record
 
 - **Multi-tenancy is its own track** (2026-09-05): the system-wide tenancy work (process

@@ -212,7 +212,9 @@ CREATE TABLE IF NOT EXISTS agent.agent_review_drafts
     draft_path    String,                          -- path to the rendered C13 .md
     status        String,                          -- drafted | approved | posted | superseded | skipped
     requested_by  Array(String),                   -- S19: tenant/subject of each ReviewNow caller (≤ 8)
-    approved_by   String                           -- S19: tenant/subject of the approver; '' until posted
+    approved_by   String,                          -- S19: tenant/subject of the approver; '' until posted
+    pr_created_at_ms UInt64 DEFAULT 0,             -- when the PR was opened (Unix ms, forge); 0 = unknown
+    reviewed_at_ms   UInt64 DEFAULT 0              -- when the review was drafted (Unix ms); kept on later rows
 )
 ENGINE = MergeTree
 ORDER BY (user, repo, pr_number, head_sha);
@@ -223,6 +225,10 @@ ORDER BY (user, repo, pr_number, head_sha);
 -- that writes them, or its draft inserts fail on the unknown columns.
 ALTER TABLE agent.agent_review_drafts ADD COLUMN IF NOT EXISTS requested_by Array(String) AFTER status;
 ALTER TABLE agent.agent_review_drafts ADD COLUMN IF NOT EXISTS approved_by  String        AFTER requested_by;
+-- The draft header's two times (PR opened, review drafted), added in place the same way;
+-- old rows read as 0 (unknown).
+ALTER TABLE agent.agent_review_drafts ADD COLUMN IF NOT EXISTS pr_created_at_ms UInt64 DEFAULT 0 AFTER approved_by;
+ALTER TABLE agent.agent_review_drafts ADD COLUMN IF NOT EXISTS reviewed_at_ms   UInt64 DEFAULT 0 AFTER pr_created_at_ms;
 
 -- One row per review-feedback item, carried across rounds (review-fleet C15/C16).
 -- review_id/repo/pr_number are the persisting round's context; the rest is the item's

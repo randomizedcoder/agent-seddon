@@ -332,6 +332,10 @@ pub struct ReviewDraftRow {
     pub requested_by: Vec<String>,
     /// Who approved the post (S19); `''` until posted.
     pub approved_by: String,
+    /// When the PR was opened (Unix ms, forge); `0` when unknown.
+    pub pr_created_at_ms: u64,
+    /// When the review was drafted (Unix ms); carried onto later rows.
+    pub reviewed_at_ms: u64,
 }
 
 impl ReviewDraftRow {
@@ -356,6 +360,8 @@ impl ReviewDraftRow {
             status: d.status.clone(),
             requested_by: d.requested_by.clone(),
             approved_by: d.approved_by.clone(),
+            pr_created_at_ms: d.pr_created_at_ms,
+            reviewed_at_ms: d.reviewed_at_ms,
         })
     }
 }
@@ -1111,6 +1117,8 @@ mod tests {
             status: "drafted".into(),
             requested_by: Vec::new(),
             approved_by: String::new(),
+            pr_created_at_ms: 0,
+            reviewed_at_ms: 0,
         };
         let row = ReviewDraftRow::from_event(&draft_event(rec)).expect("draft row");
         assert_eq!(row.user, "u");

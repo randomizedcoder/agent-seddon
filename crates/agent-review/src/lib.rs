@@ -57,6 +57,31 @@ pub fn review_time(elapsed: std::time::Duration) -> String {
     )
 }
 
+/// The draft header's time lines: when the PR was opened (with its age at the review,
+/// to the nearest hour) and when it was reviewed, both UTC. A time that is `0`
+/// (unknown, or a branch review) gets no line.
+pub fn draft_times(pr_created_at_ms: u64, reviewed_at_ms: u64) -> String {
+    use agent_core::utc_time::{age_hours, format_utc_minute};
+    let mut out = String::new();
+    if pr_created_at_ms != 0 {
+        out.push_str(&format!(
+            "- PR opened: {}",
+            format_utc_minute(pr_created_at_ms)
+        ));
+        if let Some(age) = age_hours(pr_created_at_ms, reviewed_at_ms) {
+            out.push_str(&format!(" ({age} before the review)"));
+        }
+        out.push('\n');
+    }
+    if reviewed_at_ms != 0 {
+        out.push_str(&format!(
+            "- Reviewed: {}\n",
+            format_utc_minute(reviewed_at_ms)
+        ));
+    }
+    out
+}
+
 /// The hard cap on a rendered draft `.md` (review-fleet C13). The narrative is
 /// model-authored and the facts are attacker-influenced diff content, so the whole
 /// document is clamped — a huge review degrades to a truncation notice, never floods
@@ -64,8 +89,10 @@ pub fn review_time(elapsed: std::time::Duration) -> String {
 pub const MAX_DRAFT_BYTES: usize = 64_000;
 
 /// Render a finished review into the human-approvable draft `.md` (review-fleet C13):
-/// a header (repo/PR/head + risk gate, and the review's wall-clock when `elapsed` is
-/// given), the model's `narrative` (the actual review,
+/// a header (repo/PR/head + risk gate; when the PR was opened and its age at review,
+/// from `facts.meta.pr_created_at_ms`; when it was reviewed, `reviewed_at_ms`; and the
+/// review's wall-clock when `elapsed` is given; an unknown (`0`) time is left out),
+/// the model's `narrative` (the actual review,
 /// ordered by the skill: good → must-fix → minor), the deterministic "steps taken"
 /// (which collectors ran), a "prior feedback status" section from `prior` (empty until
 /// inc 6b), and the grounded facts appended for the approver's reference.
@@ -78,6 +105,7 @@ pub fn render_draft(
     narrative: &str,
     prior: &[agent_core::Feedback],
     elapsed: Option<std::time::Duration>,
+    reviewed_at_ms: u64,
 ) -> String {
     let ch = &facts.change;
     let mut out = String::new();
@@ -105,6 +133,7 @@ pub fn render_draft(
         },
         facts.analysis.findings.len(),
     ));
+    out.push_str(&draft_times(facts.meta.pr_created_at_ms, reviewed_at_ms));
     if let Some(elapsed) = elapsed {
         out.push_str(&format!("- Review time: {}\n", review_time(elapsed)));
     }
@@ -956,6 +985,7 @@ mod draft_tests {
             "Looks good overall. One must-fix in x.rs.",
             &[],
             None,
+            0,
         );
         assert!(md.starts_with("# Review draft"), "header first: {md:.40}");
         let review_at = md.find("## Review").expect("review section");
@@ -1001,6 +1031,65 @@ mod draft_tests {
         assert!(got.ends_with(&format!("({} s)", u64::MAX)), "{got}");
     }
 
+    /// 2026-11-20T14:03:05Z and five days three hours later, in Unix ms.
+    const OPENED: u64 = 1_795_183_385_000;
+    const REVIEWED: u64 = OPENED + (5 * 24 + 3) * 3_600_000;
+
+    /// desc / PR opened ms / reviewed ms / expected time lines.
+    #[rstest::rstest]
+    #[case::positive_both(
+        "both known: the date, the age at review, then the review time",
+        OPENED,
+        REVIEWED,
+        "- PR opened: 2026-11-20 14:03 UTC (5d 3h before the review)\n- Reviewed: 2026-11-25 17:03 UTC\n"
+    )]
+    #[case::negative_neither("a branch review: no lines", 0, 0, "")]
+    #[case::corner_unknown_open(
+        "the forge gave no date: only the review line",
+        0,
+        REVIEWED,
+        "- Reviewed: 2026-11-25 17:03 UTC\n"
+    )]
+    #[case::corner_unknown_review(
+        "no review time: the date without an age",
+        OPENED,
+        0,
+        "- PR opened: 2026-11-20 14:03 UTC\n"
+    )]
+    #[case::boundary_reviewed_at_once(
+        "reviewed minutes after opening",
+        OPENED,
+        OPENED + 10 * 60_000,
+        "- PR opened: 2026-11-20 14:03 UTC (<1h before the review)\n- Reviewed: 2026-11-20 14:13 UTC\n"
+    )]
+    #[case::adversarial_future_open(
+        "a forge date after the review: no age, never a negative one",
+        REVIEWED + 1,
+        REVIEWED,
+        "- PR opened: 2026-11-25 17:03 UTC\n- Reviewed: 2026-11-25 17:03 UTC\n"
+    )]
+    fn draft_times_cases(
+        #[case] desc: &str,
+        #[case] opened: u64,
+        #[case] reviewed: u64,
+        #[case] want: &str,
+    ) {
+        assert_eq!(draft_times(opened, reviewed), want, "{desc}");
+        // In the header, the lines sit between the counts and the review time.
+        let mut f = facts();
+        f.meta.pr_created_at_ms = opened;
+        let md = render_draft(
+            &f,
+            "narrative",
+            &[],
+            Some(std::time::Duration::from_secs(1)),
+            reviewed,
+        );
+        let n = f.analysis.findings.len();
+        let block = format!("- Static-analysis findings: {n}\n{want}- Review time:");
+        assert!(md.contains(&block), "{desc}: {md:.600}");
+    }
+
     #[rstest::rstest]
     // desc: the fleet timed the review. expect: the line, inside the header list.
     #[case::positive_timed(Some(3723), Some("- Review time: 1h 02m 03s (3723 s)\n\n## Review"))]
@@ -1012,6 +1101,7 @@ mod draft_tests {
             "narrative",
             &[],
             secs.map(std::time::Duration::from_secs),
+            0,
         );
         match want {
             Some(want) => assert!(md.contains(want), "{md:.400}"),
@@ -1063,7 +1153,7 @@ mod draft_tests {
                 duration_ms: 1,
             });
         }
-        let md = render_draft(&f, "narrative", &[], None);
+        let md = render_draft(&f, "narrative", &[], None, 0);
         let brief = render_facts_with(&f, 0);
         match unknown {
             None => {
@@ -1088,7 +1178,7 @@ mod draft_tests {
     fn positive_lists_steps_taken() {
         // desc: the "steps taken" section lists which collectors ran. expect: both the
         // ok and the skipped collector appear, the skipped one with its reason.
-        let md = render_draft(&facts(), "narrative", &[], None);
+        let md = render_draft(&facts(), "narrative", &[], None, 0);
         assert!(md.contains("## Steps taken"));
         assert!(md.contains("shellcheck — ok"));
         assert!(
@@ -1120,7 +1210,7 @@ mod draft_tests {
             fb("unchecked unwrap", "line 12", "open", ""),
             fb("missing error check", "was line 8", "addressed", "cccc"),
         ];
-        let md = render_draft(&facts(), "narrative", &prior, None);
+        let md = render_draft(&facts(), "narrative", &prior, None, 0);
         assert!(md.contains("## Prior feedback status"));
         assert!(
             md.contains("Resolved on this head"),
@@ -1144,7 +1234,7 @@ mod draft_tests {
             "open",
             "",
         )];
-        let md = render_draft(&facts(), "narrative", &prior, None);
+        let md = render_draft(&facts(), "narrative", &prior, None, 0);
         assert!(
             !md.contains("ghp_ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789"),
             "token in prior feedback must be redacted: {md}"
@@ -1157,7 +1247,7 @@ mod draft_tests {
         // neither the token nor the header value survives into the rendered draft.
         let narrative = "I found a token ghp_ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789 and \
                          Authorization: Bearer sk-supersecretvalue in the diff.";
-        let md = render_draft(&facts(), narrative, &[], None);
+        let md = render_draft(&facts(), narrative, &[], None, 0);
         assert!(
             !md.contains("ghp_ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789"),
             "GitHub token must be redacted: {md}"
@@ -1174,7 +1264,7 @@ mod draft_tests {
         // desc: an enormous narrative. expect: the whole document is clamped to the cap
         // (+ a small truncation notice), never unbounded.
         let narrative = "x".repeat(MAX_DRAFT_BYTES * 2);
-        let md = render_draft(&facts(), &narrative, &[], None);
+        let md = render_draft(&facts(), &narrative, &[], None, 0);
         assert!(
             md.len() <= MAX_DRAFT_BYTES + 64,
             "capped near MAX_DRAFT_BYTES, got {}",

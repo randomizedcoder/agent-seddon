@@ -1041,6 +1041,10 @@ pub use requester::*;
 mod forge_card;
 pub use forge_card::*;
 
+// When a PR was opened and reviewed, for the draft header (RFC 3339 → Unix ms) — see
+// utc_time.rs.
+pub mod utc_time;
+
 mod github_install;
 pub use github_install::*;
 
@@ -4267,6 +4271,10 @@ pub struct PullRequest {
     /// head it already reviewed **before** fetching it, never a ref it checks out.
     #[serde(default)]
     pub head_sha: String,
+    /// When the PR was opened, in Unix milliseconds ([`utc_time::parse_rfc3339_ms`] of
+    /// the forge's timestamp). `0` when the forge gave none or an unparsable one.
+    #[serde(default)]
+    pub created_at_ms: u64,
 }
 
 /// An issue, optionally with its comment thread (for context import).
@@ -5978,6 +5986,10 @@ pub struct ReviewMeta {
     /// Wall-clock of the whole fan-out.
     pub total_ms: u32,
     pub collectors: Vec<CollectorStatus>,
+    /// When the reviewed PR was opened (Unix ms, from the forge); `0` for a branch
+    /// review or when the forge didn't say.
+    #[serde(default)]
+    pub pr_created_at_ms: u64,
 }
 
 /// One static-analysis finding — a deterministic linter result (distinct from the
@@ -6559,6 +6571,13 @@ pub struct ReviewDraftRecord {
     /// before then and on an unauthenticated server.
     #[serde(default)]
     pub approved_by: String,
+    /// When the PR was opened (Unix ms, from the forge); `0` when unknown.
+    #[serde(default)]
+    pub pr_created_at_ms: u64,
+    /// When the review was drafted (Unix ms). Carried onto later rows of the same
+    /// `review_id` (supersede, skip, post), so it stays the drafting time.
+    #[serde(default)]
+    pub reviewed_at_ms: u64,
 }
 
 impl ReviewDraftRecord {
@@ -6600,6 +6619,9 @@ impl ReviewDraftRecord {
             status: status.into(),
             requested_by: Vec::new(),
             approved_by: String::new(),
+            pr_created_at_ms: facts.meta.pr_created_at_ms,
+            // The drafter stamps it when it writes the draft.
+            reviewed_at_ms: 0,
         }
     }
 }

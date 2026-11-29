@@ -311,6 +311,7 @@ mod tests {
             target_branch: "main".into(),
             draft: false,
             head_sha: String::new(),
+            created_at_ms: 0,
         }
     }
 

@@ -97,6 +97,8 @@ fn summary_from_record(r: ReviewDraftRecord) -> pb::ReviewSummary {
         status: r.status,
         requested_by: r.requested_by,
         approved_by: r.approved_by,
+        pr_created_at_ms: r.pr_created_at_ms,
+        reviewed_at_ms: r.reviewed_at_ms,
     }
 }
 

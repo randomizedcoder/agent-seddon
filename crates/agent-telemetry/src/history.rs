@@ -69,7 +69,8 @@ macro_rules! drafts_query {
         concat!(
             "SELECT session_id, user, ts, review_id, repo, pr_number, head_sha, \
              risk_score, gate_failed, n_findings, files_changed, additions, \
-             deletions, draft_path, status, requested_by, approved_by \
+             deletions, draft_path, status, requested_by, approved_by, \
+             pr_created_at_ms, reviewed_at_ms \
              FROM agent_review_drafts",
             $where,
             " ORDER BY ts DESC LIMIT 10000"
@@ -271,6 +272,8 @@ fn record_from_row(r: ReviewDraftRow) -> ReviewDraftRecord {
         status: r.status,
         requested_by: r.requested_by,
         approved_by: r.approved_by,
+        pr_created_at_ms: r.pr_created_at_ms,
+        reviewed_at_ms: r.reviewed_at_ms,
     }
 }
 
@@ -303,7 +306,8 @@ impl FleetHistory for ClickHouseHistory {
                     let q = QueryBuilder::new(
                         "SELECT session_id, user, ts, review_id, repo, pr_number, head_sha, \
                             risk_score, gate_failed, n_findings, files_changed, additions, \
-                            deletions, draft_path, status, requested_by, approved_by \
+                            deletions, draft_path, status, requested_by, approved_by, \
+                            pr_created_at_ms, reviewed_at_ms \
                        FROM agent_review_drafts \
                       WHERE repo = $1 AND pr_number = $2 \
                       ORDER BY ts DESC LIMIT 1",
@@ -347,7 +351,8 @@ impl FleetHistory for ClickHouseHistory {
                 let q = QueryBuilder::new(
                     "SELECT session_id, user, ts, review_id, repo, pr_number, head_sha, \
                             risk_score, gate_failed, n_findings, files_changed, additions, \
-                            deletions, draft_path, status, requested_by, approved_by \
+                            deletions, draft_path, status, requested_by, approved_by, \
+                            pr_created_at_ms, reviewed_at_ms \
                        FROM agent_review_drafts \
                       WHERE review_id = $1 \
                       ORDER BY ts DESC LIMIT 1",
@@ -420,6 +425,8 @@ mod tests {
             status: "drafted".into(),
             requested_by: vec!["acme/alice".into()],
             approved_by: "acme/bob".into(),
+            pr_created_at_ms: 0,
+            reviewed_at_ms: 0,
         };
         let rec = record_from_row(row);
         assert_eq!(rec.requested_by, ["acme/alice"], "S19 requesters carried");
@@ -459,6 +466,8 @@ mod tests {
             status: status.into(),
             requested_by: Vec::new(),
             approved_by: String::new(),
+            pr_created_at_ms: 0,
+            reviewed_at_ms: 0,
         }
     }
 

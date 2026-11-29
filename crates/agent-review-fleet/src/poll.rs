@@ -359,6 +359,7 @@ mod tests {
             target_branch: String::new(),
             draft,
             head_sha: String::new(),
+            created_at_ms: 0,
         }
     }
 

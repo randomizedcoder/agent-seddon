@@ -95,6 +95,7 @@ fn to_pr(v: &serde_json::Value) -> PullRequest {
             .and_then(serde_json::Value::as_bool)
             .unwrap_or(false),
         head_sha: object_id(&nested(v, "head", "sha")),
+        created_at_ms: agent_core::utc_time::parse_rfc3339_ms(&s(v, "created_at")).unwrap_or(0),
     }
 }
 
@@ -292,6 +293,41 @@ mod tests {
             "number": 1, "state": "closed", "merged_at": "2024-01-01T00:00:00Z"
         });
         assert_eq!(to_pr(&v).state, "merged");
+    }
+
+    /// `created_at` becomes Unix ms on both the pulls and the search answers; forge
+    /// data, so a missing, malformed or hostile value is `0` (unknown), never a guess.
+    /// desc / the PR json / expected ms.
+    #[rstest]
+    #[case::positive_pulls_shape(
+        "the pulls API's timestamp",
+        serde_json::json!({"number": 1, "created_at": "2026-11-20T14:03:05Z"}),
+        1_795_183_385_000
+    )]
+    #[case::positive_search_item(
+        "a search item carries the same field",
+        serde_json::json!({"number": 1, "pull_request": {}, "created_at": "2026-11-20T14:03:05Z"}),
+        1_795_183_385_000
+    )]
+    #[case::negative_missing("no created_at", serde_json::json!({"number": 1}), 0)]
+    #[case::negative_null("a null created_at", serde_json::json!({"number": 1, "created_at": null}), 0)]
+    #[case::adversarial_number("a number, not text", serde_json::json!({"number": 1, "created_at": 1_795_183_385}), 0)]
+    #[case::adversarial_garbage(
+        "text that isn't a timestamp",
+        serde_json::json!({"number": 1, "created_at": "yesterday; DROP TABLE"}),
+        0
+    )]
+    #[case::adversarial_before_epoch(
+        "a date before 1970",
+        serde_json::json!({"number": 1, "created_at": "1969-07-20T20:17:00Z"}),
+        0
+    )]
+    fn created_at_cases(#[case] desc: &str, #[case] v: serde_json::Value, #[case] want: u64) {
+        assert_eq!(to_pr(&v).created_at_ms, want, "{desc}");
+        let search = serde_json::json!({"items": [v]});
+        if let Some(pr) = search_prs(&search).first() {
+            assert_eq!(pr.created_at_ms, want, "{desc}: via search");
+        }
     }
 
     /// Labels come back as objects, but some payloads use bare strings.

@@ -719,6 +719,27 @@ const fleetSpec = PageSpec('fleet', [
     expectedRpc: 'agent.v1.ReviewFleetService/ListReviews',
   ),
   SpecRow(
+    elementId: 'fleet.detail.times',
+    caseClass: CaseClass.positive,
+    name: 'times_shown',
+    description: 'the detail says when the PR was opened and when it was reviewed, each with its age',
+    expectedRpc: 'agent.v1.ReviewFleetService/ListReviews',
+  ),
+  SpecRow(
+    elementId: 'fleet.detail.times',
+    caseClass: CaseClass.corner,
+    name: 'old_draft_has_no_times',
+    description: 'a draft from before the times existed shows no times line and no opened age',
+    expectedRpc: 'agent.v1.ReviewFleetService/ListReviews',
+  ),
+  SpecRow(
+    elementId: 'fleet.detail.times',
+    caseClass: CaseClass.adversarial,
+    name: 'hostile_times_hidden',
+    description: 'a server time past DateTime\'s range is shown as unknown, never thrown on',
+    expectedRpc: 'agent.v1.ReviewFleetService/ListReviews',
+  ),
+  SpecRow(
     elementId: 'fleet.review.item',
     caseClass: CaseClass.positive,
     name: 'select_loads_detail',

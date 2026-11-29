@@ -183,6 +183,11 @@ message ReviewSummary {
   // Who approved the post, or skipped the draft (`tenant/subject`); empty until then,
   // or on a server without auth.
   string approved_by = 13;
+  // When the PR was opened, Unix milliseconds from the forge; 0 when unknown.
+  uint64 pr_created_at_ms = 14;
+  // When the review was drafted, Unix milliseconds; 0 for a draft from before this
+  // field existed.
+  uint64 reviewed_at_ms = 15;
 }
 
 // List persisted review drafts (review-fleet C14). All filters are optional AND-ed

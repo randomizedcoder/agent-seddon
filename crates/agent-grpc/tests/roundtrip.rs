@@ -2857,6 +2857,8 @@ fn c14_rec(review_id: &str, repo: &str, pr: u64, status: &str) -> agent_core::Re
         status: status.into(),
         requested_by: Vec::new(),
         approved_by: String::new(),
+        pr_created_at_ms: 0,
+        reviewed_at_ms: 0,
     }
 }
 
@@ -2874,6 +2876,8 @@ async fn positive_fleet_list_reviews_round_trip(#[case] transport: Transport) {
             agent_core::ReviewDraftRecord {
                 requested_by: vec!["acme/user:kc/alice".into(), "acme/user:kc/bob".into()],
                 approved_by: "acme/user:kc/carol".into(),
+                pr_created_at_ms: 1_795_183_385_000,
+                reviewed_at_ms: 1_795_629_785_000,
                 ..c14_rec("r2", "runpod__host", 8, "posted")
             },
         ],
@@ -2908,6 +2912,12 @@ async fn positive_fleet_list_reviews_round_trip(#[case] transport: Transport) {
         ["acme/user:kc/alice", "acme/user:kc/bob"]
     );
     assert_eq!(got[1].approved_by, "acme/user:kc/carol");
+    // The draft header's two times cross too; unknown stays 0.
+    assert_eq!(
+        (got[1].pr_created_at_ms, got[1].reviewed_at_ms),
+        (1_795_183_385_000, 1_795_629_785_000)
+    );
+    assert_eq!((got[0].pr_created_at_ms, got[0].reviewed_at_ms), (0, 0));
     assert!(
         got.iter().all(|r| r.draft_path.is_empty()),
         "the server-minted draft_path is never exposed on the wire"
