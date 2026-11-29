@@ -984,6 +984,36 @@ mod tests {
         }
     }
 
+    /// When the PR was opened rides from the forge's `PullRequest` onto the resolved
+    /// target (and from there `facts.meta.pr_created_at_ms`); a non-PR review has none.
+    #[rstest]
+    // desc: `--review <PR#>`. expect: the forge's opened time.
+    #[case::positive_pr(ReviewTarget::Pr(7), 1_795_183_385_000, 1_795_183_385_000)]
+    // desc: the fleet's pre-fetched head. expect: the forge's opened time too.
+    #[case::positive_pr_at(ReviewTarget::PrAt { number: 7, head: "c".repeat(40) }, 1_795_183_385_000, 1_795_183_385_000)]
+    // desc: the forge gave no time. expect: 0, unknown.
+    #[case::corner_forge_unknown(ReviewTarget::Pr(7), 0, 0)]
+    // desc: a branch review, even with a PR on the forge. expect: 0, no PR time.
+    #[case::negative_branch_review(ReviewTarget::Branch("feature".into()), 1_795_183_385_000, 0)]
+    // desc: u64::MAX from a hostile forge double. expect: carried as-is; the render
+    // side bounds it (`utc_time`, `review_times.dart`).
+    #[case::boundary_u64_max(ReviewTarget::Pr(7), u64::MAX, u64::MAX)]
+    #[tokio::test]
+    async fn resolve_carries_pr_created_at(
+        #[case] target: ReviewTarget,
+        #[case] forge_ms: u64,
+        #[case] want: u64,
+    ) {
+        let repo = Arc::new(PrFakeRepo::new(true));
+        let mut pr = canned_pr();
+        pr.created_at_ms = forge_ms;
+        let r = orchestrator_for(repo, pr)
+            .resolve(&target)
+            .await
+            .expect("resolves");
+        assert_eq!(r.pr_created_at_ms, want);
+    }
+
     /// A head the caller already fetched (the fleet) is used as given, never
     /// fetched again; anything but a full hex object id is refused before git.
     #[rstest]

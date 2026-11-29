@@ -8,7 +8,8 @@
 //! Small civil-calendar arithmetic (Howard Hinnant's `days_from_civil`) instead of a
 //! date crate: this is all the fleet needs, and it is table-tested below.
 
-/// The longest timestamp text accepted. RFC 3339 with nanoseconds and an offset is 35.
+/// A cheap length pre-filter, well above the longest real shape (35: nanoseconds
+/// and an offset); the field checks below are what reject a malformed value.
 const MAX_RFC3339_LEN: usize = 64;
 
 const MS_PER_HOUR: u64 = 3_600_000;
@@ -73,7 +74,7 @@ pub fn parse_rfc3339_ms(s: &str) -> Option<u64> {
     let sec = digits(b, 17, 2)?;
     if b[4] != b'-'
         || b[7] != b'-'
-        || !matches!(b[10], b'T' | b't' | b' ')
+        || !matches!(b[10], b'T' | b't')
         || b[13] != b':'
         || b[16] != b':'
     {
@@ -199,6 +200,7 @@ mod tests {
     #[case::negative_empty("empty", "", None)]
     #[case::negative_date_only("a date without a time", "2026-11-20", None)]
     #[case::negative_no_zone("no zone is ambiguous", "2026-11-20T14:03:05", None)]
+    #[case::negative_space_separator("a space instead of T", "2026-11-20 14:03:05Z", None)]
     #[case::negative_feb_29_non_leap("Feb 29 in 2026", "2026-02-29T00:00:00Z", None)]
     #[case::negative_month_13("month 13", "2026-13-01T00:00:00Z", None)]
     #[case::negative_hour_24("hour 24", "2026-11-20T24:00:00Z", None)]

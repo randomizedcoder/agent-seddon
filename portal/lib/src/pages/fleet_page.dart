@@ -796,9 +796,9 @@ class _FleetPageState extends State<FleetPage> {
                         [
                           'risk ${r.riskScore.toStringAsFixed(2)}'
                               '${r.gateFailed ? " · gate failed" : ""}',
-                          ?openedAgo(r, DateTime.now()),
+                          openedAgo(r, DateTime.now()),
                           '${r.nFindings} static-analysis findings',
-                        ].join(' · '),
+                        ].whereType<String>().join(' · '),
                         maxLines: 1,
                         overflow: TextOverflow.ellipsis,
                       ),
