@@ -109,6 +109,7 @@ impl ReviewCollector for FakeReview {
                     reason: String::new(),
                     duration_ms: 5,
                 }],
+                pr_created_at_ms: 0,
             },
             change: ChangeSet {
                 base_rev: "main".into(),

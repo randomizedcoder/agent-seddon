@@ -8112,6 +8112,11 @@
         "headSha": {
           "type": "string",
           "description": "The commit the head points at, as the forge reported it (full hex). Empty when the\nforge gave none. A hint for skipping an already-reviewed head; never checked out."
+        },
+        "createdAtMs": {
+          "type": "string",
+          "format": "uint64",
+          "description": "When the PR was opened, Unix milliseconds; 0 when the forge gave none."
         }
       }
     },
@@ -10505,6 +10510,11 @@
             "type": "object",
             "$ref": "#/definitions/agent.v1.ReviewCollectorStatus"
           }
+        },
+        "prCreatedAtMs": {
+          "type": "string",
+          "format": "uint64",
+          "description": "When the reviewed PR was opened, Unix milliseconds from the forge; 0 for a branch\nreview or when the forge didn't say."
         }
       }
     },
@@ -10790,6 +10800,16 @@
         "approvedBy": {
           "type": "string",
           "description": "Who approved the post, or skipped the draft (`tenant/subject`); empty until then,\nor on a server without auth."
+        },
+        "prCreatedAtMs": {
+          "type": "string",
+          "format": "uint64",
+          "description": "When the PR was opened, Unix milliseconds from the forge; 0 when unknown."
+        },
+        "reviewedAtMs": {
+          "type": "string",
+          "format": "uint64",
+          "description": "When the review was drafted, Unix milliseconds; 0 for a draft from before this\nfield existed."
         }
       },
       "description": "One persisted review draft's METADATA (review-fleet C14). Mirrors the non-body\nfields of `agent_core::ReviewDraftRecord` — the `.md` body is fetched separately\nvia `GetReview` (it is large + LLM-authored, so it is never bundled into a list).\n`repo` is the roster repo key (`owner__name`); `status` is one of drafted |\napproved | posted | superseded | skipped."

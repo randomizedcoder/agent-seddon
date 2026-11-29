@@ -80,6 +80,7 @@ fn to_pr(v: &serde_json::Value) -> PullRequest {
             .and_then(serde_json::Value::as_bool)
             .unwrap_or(false),
         head_sha: object_id(&nested(v, "head", "sha")),
+        created_at_ms: agent_core::utc_time::parse_rfc3339_ms(&s(v, "created_at")).unwrap_or(0),
     }
 }
 

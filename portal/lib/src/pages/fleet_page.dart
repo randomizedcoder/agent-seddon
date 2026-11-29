@@ -7,6 +7,7 @@ import '../auth/capabilities.dart';
 import '../clients.dart';
 import '../gen/agent/v1/forge_registry.pb.dart';
 import '../gen/agent/v1/review_fleet.pb.dart';
+import '../review_times.dart';
 import '../theme/seddon_colors.dart';
 import 'fleet_session_dialog.dart';
 
@@ -792,9 +793,12 @@ class _FleetPageState extends State<FleetPage> {
                       title: Text('PR #${r.prNumber} · ${r.repo}',
                           maxLines: 1, overflow: TextOverflow.ellipsis),
                       subtitle: Text(
-                        'risk ${r.riskScore.toStringAsFixed(2)}'
-                        '${r.gateFailed ? " · gate failed" : ""}'
-                        ' · ${r.nFindings} static-analysis findings',
+                        [
+                          'risk ${r.riskScore.toStringAsFixed(2)}'
+                              '${r.gateFailed ? " · gate failed" : ""}',
+                          ?openedAgo(r, DateTime.now()),
+                          '${r.nFindings} static-analysis findings',
+                        ].join(' · '),
                         maxLines: 1,
                         overflow: TextOverflow.ellipsis,
                       ),
@@ -1087,6 +1091,17 @@ class _DraftDetailState extends State<_DraftDetail> {
                       ' · +${r.additions}/-${r.deletions} in ${r.filesChanged} files',
                       style: Theme.of(context).textTheme.bodySmall,
                     ),
+                    // When the PR was opened and when it was reviewed, aged from
+                    // now; nothing for a draft from before the fields existed.
+                    if (reviewTimesLine(r, DateTime.now()) case final times
+                        when times.isNotEmpty)
+                      Text(
+                        times,
+                        key: const Key('fleet.detail.times'),
+                        maxLines: 2,
+                        overflow: TextOverflow.ellipsis,
+                        style: Theme.of(context).textTheme.bodySmall,
+                      ),
                     // Who asked for and who approved it (security-hardening S19);
                     // a review the poller or Slack started has no requester.
                     if (r.requestedBy.isNotEmpty || r.approvedBy.isNotEmpty)

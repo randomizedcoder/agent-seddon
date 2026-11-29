@@ -143,6 +143,7 @@ impl FakeForge {
             target_branch: req.target_branch.clone(),
             draft: req.draft,
             head_sha: String::new(),
+            created_at_ms: 0,
         }
     }
 }

@@ -113,6 +113,8 @@ message ForgePullRequest {
   // The commit the head points at, as the forge reported it (full hex). Empty when the
   // forge gave none. A hint for skipping an already-reviewed head; never checked out.
   string head_sha = 10;
+  // When the PR was opened, Unix milliseconds; 0 when the forge gave none.
+  uint64 created_at_ms = 11;
 }
 
 message ForgeComment {

@@ -1105,6 +1105,8 @@ class ReviewSummary extends $pb.GeneratedMessage {
     $core.String? status,
     $core.Iterable<$core.String>? requestedBy,
     $core.String? approvedBy,
+    $fixnum.Int64? prCreatedAtMs,
+    $fixnum.Int64? reviewedAtMs,
   }) {
     final result = create();
     if (reviewId != null) result.reviewId = reviewId;
@@ -1120,6 +1122,8 @@ class ReviewSummary extends $pb.GeneratedMessage {
     if (status != null) result.status = status;
     if (requestedBy != null) result.requestedBy.addAll(requestedBy);
     if (approvedBy != null) result.approvedBy = approvedBy;
+    if (prCreatedAtMs != null) result.prCreatedAtMs = prCreatedAtMs;
+    if (reviewedAtMs != null) result.reviewedAtMs = reviewedAtMs;
     return result;
   }
 
@@ -1152,6 +1156,12 @@ class ReviewSummary extends $pb.GeneratedMessage {
     ..aOS(11, _omitFieldNames ? '' : 'status')
     ..pPS(12, _omitFieldNames ? '' : 'requestedBy')
     ..aOS(13, _omitFieldNames ? '' : 'approvedBy')
+    ..a<$fixnum.Int64>(
+        14, _omitFieldNames ? '' : 'prCreatedAtMs', $pb.PbFieldType.OU6,
+        defaultOrMaker: $fixnum.Int64.ZERO)
+    ..a<$fixnum.Int64>(
+        15, _omitFieldNames ? '' : 'reviewedAtMs', $pb.PbFieldType.OU6,
+        defaultOrMaker: $fixnum.Int64.ZERO)
     ..hasRequiredFields = false;
 
   @$core.Deprecated('See https://github.com/google/protobuf.dart/issues/998.')
@@ -1289,6 +1299,27 @@ class ReviewSummary extends $pb.GeneratedMessage {
   $core.bool hasApprovedBy() => $_has(12);
   @$pb.TagNumber(13)
   void clearApprovedBy() => $_clearField(13);
+
+  /// When the PR was opened, Unix milliseconds from the forge; 0 when unknown.
+  @$pb.TagNumber(14)
+  $fixnum.Int64 get prCreatedAtMs => $_getI64(13);
+  @$pb.TagNumber(14)
+  set prCreatedAtMs($fixnum.Int64 value) => $_setInt64(13, value);
+  @$pb.TagNumber(14)
+  $core.bool hasPrCreatedAtMs() => $_has(13);
+  @$pb.TagNumber(14)
+  void clearPrCreatedAtMs() => $_clearField(14);
+
+  /// When the review was drafted, Unix milliseconds; 0 for a draft from before this
+  /// field existed.
+  @$pb.TagNumber(15)
+  $fixnum.Int64 get reviewedAtMs => $_getI64(14);
+  @$pb.TagNumber(15)
+  set reviewedAtMs($fixnum.Int64 value) => $_setInt64(14, value);
+  @$pb.TagNumber(15)
+  $core.bool hasReviewedAtMs() => $_has(14);
+  @$pb.TagNumber(15)
+  void clearReviewedAtMs() => $_clearField(15);
 }
 
 /// List persisted review drafts (review-fleet C14). All filters are optional AND-ed

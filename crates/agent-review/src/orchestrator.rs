@@ -131,6 +131,8 @@ struct Resolved {
     head_label: String,
     default_branch: String,
     branch_names: Vec<String>,
+    /// When the PR was opened (Unix ms, from the forge); `0` for a non-PR target.
+    pr_created_at_ms: u64,
 }
 
 impl ReviewOrchestrator {
@@ -344,8 +346,9 @@ impl ReviewOrchestrator {
         }
     }
 
-    /// A PR's base: its target branch, from the forge, fetched up to date first.
-    async fn pr_base(&self, n: u64) -> Result<String> {
+    /// A PR's base: its target branch, from the forge, fetched up to date first, and
+    /// when the PR was opened (Unix ms, `0` when the forge didn't say).
+    async fn pr_base(&self, n: u64) -> Result<(String, u64)> {
         let forge = self.forge.as_ref().ok_or_else(|| {
             Error::Config("no forge configured; cannot resolve a PR number".into())
         })?;
@@ -360,7 +363,7 @@ impl ReviewOrchestrator {
             tracing::warn!(pr = n, error = %e,
                 "review: refreshing the PR's base branch failed; diffing against the last-known base");
         }
-        Ok(pr.target_branch)
+        Ok((pr.target_branch, pr.created_at_ms))
     }
 
     /// Resolve a target to concrete base/head revisions (+ context). A PR needs
@@ -378,9 +381,11 @@ impl ReviewOrchestrator {
         let branch_names: Vec<String> = branches.into_iter().map(|(n, _)| n).collect();
         let default_branch = pick_default(&branch_names);
 
+        let mut pr_created_at_ms = 0;
         let (base_label, head_label) = match target {
             ReviewTarget::Pr(n) => {
-                let base = self.pr_base(*n).await?;
+                let (base, created) = self.pr_base(*n).await?;
+                pr_created_at_ms = created;
                 // A PullRequest carries only a branch name, never a head SHA, and
                 // the forge PR head ref (`refs/pull/<N>/head`, …) isn't in a
                 // default fetch — so on a fresh mirror `source_branch` never
@@ -392,7 +397,11 @@ impl ReviewOrchestrator {
                 (base, self.repo.fetch_pr(*n).await?.0)
             }
             // The caller (the fleet) fetched this head itself, checked above.
-            ReviewTarget::PrAt { number, head } => (self.pr_base(*number).await?, head.clone()),
+            ReviewTarget::PrAt { number, head } => {
+                let (base, created) = self.pr_base(*number).await?;
+                pr_created_at_ms = created;
+                (base, head.clone())
+            }
             ReviewTarget::Branch(b) => {
                 if !safe_segment(b) {
                     return Err(Error::Config(format!(
@@ -422,6 +431,7 @@ impl ReviewOrchestrator {
             head_label,
             default_branch,
             branch_names,
+            pr_created_at_ms,
         })
     }
 }
@@ -479,6 +489,7 @@ impl ReviewCollector for ReviewOrchestrator {
         let mut facts = ReviewFacts::default();
         facts.meta.base_rev = r.base_label;
         facts.meta.head_rev = r.head_label;
+        facts.meta.pr_created_at_ms = r.pr_created_at_ms;
         for out in outputs {
             facts.meta.collectors.push(CollectorStatus {
                 collector: out.name.to_string(),
@@ -888,6 +899,7 @@ mod tests {
             target_branch: "main".into(),
             draft: false,
             head_sha: String::new(),
+            created_at_ms: 0,
         }
     }
 

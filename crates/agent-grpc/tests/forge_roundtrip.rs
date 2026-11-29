@@ -40,6 +40,7 @@ fn pr(number: u64) -> PullRequest {
         target_branch: "main".into(),
         draft: false,
         head_sha: "c0ffee".repeat(6) + "c0ff",
+        created_at_ms: 1_795_183_385_000,
     }
 }
 
@@ -119,6 +120,11 @@ async fn positive_reads_round_trip(#[case] transport: Transport) {
         got.head_sha,
         pr(7).head_sha,
         "the head commit crosses the wire"
+    );
+    assert_eq!(
+        got.created_at_ms,
+        pr(7).created_at_ms,
+        "when the PR was opened crosses the wire"
     );
 
     // `next_page` must survive as an Option — `Some(1)` and `None` are what a

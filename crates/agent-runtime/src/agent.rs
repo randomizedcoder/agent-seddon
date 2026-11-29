@@ -617,7 +617,16 @@ impl agent_core::ReviewDrafter for EngineDrafter {
         // under `<workspace>/reviews/`. `review_id` is a server-minted Uuid and
         // `pr_number` a u64, so the file name is a safe segment; `workspace` is the
         // confined session root (C4).
-        let md = agent_review::render_draft(&req.facts, &req.narrative, &prior_status, req.elapsed);
+        // When the review was drafted: in the header, and on the record (later rows of the
+        // review copy it, so it stays the drafting time).
+        let reviewed_at_ms = now_ms();
+        let md = agent_review::render_draft(
+            &req.facts,
+            &req.narrative,
+            &prior_status,
+            req.elapsed,
+            reviewed_at_ms,
+        );
         let dir = req.workspace.join("reviews");
         tokio::fs::create_dir_all(&dir).await?;
         let path = dir.join(format!("pr-{}-r{}.md", req.pr_number, req.review_id));
@@ -637,6 +646,7 @@ impl agent_core::ReviewDrafter for EngineDrafter {
         let rec = agent_core::ReviewDraftRecord {
             // Who asked for this round (S19); later rows of the review copy the record.
             requested_by: req.requested_by,
+            reviewed_at_ms,
             ..agent_core::ReviewDraftRecord::from_facts(
                 req.review_id,
                 req.repo,
@@ -4203,6 +4213,8 @@ mod tests {
             status: "drafted".into(),
             requested_by: Vec::new(),
             approved_by: String::new(),
+            pr_created_at_ms: 0,
+            reviewed_at_ms: 0,
         };
         let mut map = std::collections::HashMap::new();
         map.insert("rid".to_string(), rec);
@@ -4326,6 +4338,8 @@ mod tests {
             status: status.into(),
             requested_by: Vec::new(),
             approved_by: String::new(),
+            pr_created_at_ms: 0,
+            reviewed_at_ms: 0,
         };
         let mut map = std::collections::HashMap::new();
         map.insert("rid".to_string(), rec);
@@ -4468,6 +4482,8 @@ mod tests {
             status: status.into(),
             requested_by: Vec::new(),
             approved_by: String::new(),
+            pr_created_at_ms: 0,
+            reviewed_at_ms: 0,
         };
         let mut map = std::collections::HashMap::new();
         map.insert("rid".to_string(), rec);
@@ -4517,6 +4533,8 @@ mod tests {
             status: "drafted".into(),
             requested_by: Vec::new(),
             approved_by: String::new(),
+            pr_created_at_ms: 0,
+            reviewed_at_ms: 0,
         };
         let mut map = std::collections::HashMap::new();
         map.insert("rid".to_string(), rec);
@@ -4596,6 +4614,8 @@ mod tests {
             status: "drafted".into(),
             requested_by: Vec::new(),
             approved_by: String::new(),
+            pr_created_at_ms: 0,
+            reviewed_at_ms: 0,
         };
         let mut map = std::collections::HashMap::new();
         map.insert("rid".to_string(), rec);
@@ -8647,6 +8667,8 @@ mod tests {
                 status: status.into(),
                 requested_by: Vec::new(),
                 approved_by: String::new(),
+                pr_created_at_ms: 0,
+                reviewed_at_ms: 0,
             }
         }
         fn row(id: &str, repo: &str, enabled: bool) -> FleetSession {

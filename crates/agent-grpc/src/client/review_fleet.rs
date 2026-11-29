@@ -258,6 +258,8 @@ fn record_from_summary(s: pb::ReviewSummary) -> ReviewDraftRecord {
         status: s.status,
         requested_by: s.requested_by,
         approved_by: s.approved_by,
+        pr_created_at_ms: s.pr_created_at_ms,
+        reviewed_at_ms: s.reviewed_at_ms,
     }
 }
 

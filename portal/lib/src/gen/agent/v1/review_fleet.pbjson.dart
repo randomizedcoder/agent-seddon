@@ -256,6 +256,8 @@ const ReviewSummary$json = {
     {'1': 'status', '3': 11, '4': 1, '5': 9, '10': 'status'},
     {'1': 'requested_by', '3': 12, '4': 3, '5': 9, '10': 'requestedBy'},
     {'1': 'approved_by', '3': 13, '4': 1, '5': 9, '10': 'approvedBy'},
+    {'1': 'pr_created_at_ms', '3': 14, '4': 1, '5': 4, '10': 'prCreatedAtMs'},
+    {'1': 'reviewed_at_ms', '3': 15, '4': 1, '5': 4, '10': 'reviewedAtMs'},
   ],
 };
 
@@ -268,7 +270,8 @@ final $typed_data.Uint8List reviewSummaryDescriptor = $convert.base64Decode(
     'ZXNfY2hhbmdlZBgIIAEoDVIMZmlsZXNDaGFuZ2VkEhwKCWFkZGl0aW9ucxgJIAEoDVIJYWRkaX'
     'Rpb25zEhwKCWRlbGV0aW9ucxgKIAEoDVIJZGVsZXRpb25zEhYKBnN0YXR1cxgLIAEoCVIGc3Rh'
     'dHVzEiEKDHJlcXVlc3RlZF9ieRgMIAMoCVILcmVxdWVzdGVkQnkSHwoLYXBwcm92ZWRfYnkYDS'
-    'ABKAlSCmFwcHJvdmVkQnk=');
+    'ABKAlSCmFwcHJvdmVkQnkSJwoQcHJfY3JlYXRlZF9hdF9tcxgOIAEoBFINcHJDcmVhdGVkQXRN'
+    'cxIkCg5yZXZpZXdlZF9hdF9tcxgPIAEoBFIMcmV2aWV3ZWRBdE1z');
 
 @$core.Deprecated('Use listReviewsRequestDescriptor instead')
 const ListReviewsRequest$json = {

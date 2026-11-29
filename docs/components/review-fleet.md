@@ -261,6 +261,19 @@ than both reading as "0 files".
 to the draft: grounding plus the model's run. It comes from
 `DraftRequest.elapsed`; a caller that doesn't time the review (`None`) gets no line.
 
+**…and when the PR was opened and reviewed.** Above it, `- PR opened: 2026-11-20 14:03 UTC (5d 3h
+before the review)` and `- Reviewed: 2026-11-25 17:31 UTC`. The PR's time is the forge's
+`created_at` (Bitbucket `created_on`), parsed strictly by
+[`agent_core::utc_time`](../../crates/agent-core/src/utc_time.rs) (no date crate; a malformed or
+pre-1970 value is "unknown", never a guess). Grounding already fetches the PR (`pr_base`), so it
+rides from there into `ReviewMeta.pr_created_at_ms`; the drafter stamps `reviewed_at_ms`. Both land
+on the draft row (`ReviewDraftRecord`, ClickHouse `agent_review_drafts`, additive columns) and on
+`ReviewSummary` (fields 14 and 15), each 0 when unknown, which drops its line. The age is rounded
+to the nearest hour (`<1h`, `7h`, `5d 3h`). The `.md` freezes the age at review time; the portal's
+Fleet tab computes it from *now* (`portal/lib/src/review_times.dart`): the detail header shows
+`PR opened … (5d 3h ago) · reviewed … (2h ago)` and each list row `opened 5d 3h ago`. A timestamp
+outside `DateTime`'s range shows nothing.
+
 **Review session tools are rooted at the PR.** Grounding reads the worktree, and so must the
 model's own tools. The orchestrator passes a
 [`ReviewWorkspace`](../../crates/agent-core/src/lib.rs) `{ worktree, repo }` (the per-review

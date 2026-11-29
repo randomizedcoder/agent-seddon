@@ -1872,6 +1872,7 @@ impl From<agent_core::PullRequest> for pb::ForgePullRequest {
             target_branch: p.target_branch,
             draft: p.draft,
             head_sha: p.head_sha,
+            created_at_ms: p.created_at_ms,
         }
     }
 }
@@ -1889,6 +1890,7 @@ impl From<pb::ForgePullRequest> for agent_core::PullRequest {
             target_branch: p.target_branch,
             draft: p.draft,
             head_sha: p.head_sha,
+            created_at_ms: p.created_at_ms,
         }
     }
 }
@@ -3474,6 +3476,7 @@ impl From<agent_core::ReviewMeta> for pb::ReviewMeta {
             head_rev: m.head_rev,
             total_ms: m.total_ms,
             collectors: m.collectors.into_iter().map(Into::into).collect(),
+            pr_created_at_ms: m.pr_created_at_ms,
         }
     }
 }
@@ -3485,6 +3488,7 @@ impl From<pb::ReviewMeta> for agent_core::ReviewMeta {
             head_rev: m.head_rev,
             total_ms: m.total_ms,
             collectors: m.collectors.into_iter().map(Into::into).collect(),
+            pr_created_at_ms: m.pr_created_at_ms,
         }
     }
 }

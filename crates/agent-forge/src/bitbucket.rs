@@ -132,6 +132,8 @@ fn to_pr(v: &serde_json::Value) -> PullRequest {
         // The PR list gives a short hash here, which `object_id` drops (a full id is
         // kept if one ever comes): the fleet then fetches the head to learn it.
         head_sha: object_id(&dig(v, &["source", "commit", "hash"])),
+        created_at_ms: agent_core::utc_time::parse_rfc3339_ms(&dig(v, &["created_on"]))
+            .unwrap_or(0),
     }
 }
 
