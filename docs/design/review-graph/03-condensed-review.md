@@ -288,3 +288,7 @@ Where it departs from the design above:
   (`config/fleet-review-router.toml` sends `summarize` to the heavy tier). A blank narrative
   isn't sent. Every failure is logged and leaves both fields empty.
 
+- **Carried to 2b** (from #738's review): make the list's `…` marker impossible to persist (a
+  `has_condensed` flag or a check in `record_draft`, one shared marker constant, supersede through
+  the same status-row helper); and decide reference-style links (`[text][1]`) before posting the
+  condensed text next to the full body, whose `[1]: https://…` definition could activate them.

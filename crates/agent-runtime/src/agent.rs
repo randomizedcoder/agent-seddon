@@ -646,7 +646,11 @@ async fn condense_narrative(agent: &Agent, narrative: &str, review_id: &str) -> 
     }
     #[cfg(not(feature = "structured"))]
     {
-        let _ = (agent, review_id);
+        let _ = agent;
+        tracing::debug!(
+            review_id,
+            "condense skipped: built without the `structured` feature"
+        );
         (String::new(), String::new())
     }
 }
@@ -681,33 +685,37 @@ impl agent_core::ReviewDrafter for EngineDrafter {
         // When the review was drafted: in the header, and on the record (later rows of the
         // review copy it, so it stays the drafting time).
         let reviewed_at_ms = now_ms();
-        let md = agent_review::render_draft(
-            &req.facts,
-            &req.narrative,
-            &prior_status,
-            req.elapsed,
-            reviewed_at_ms,
-        );
-        let dir = req.workspace.join("reviews");
-        tokio::fs::create_dir_all(&dir).await?;
-        let path = dir.join(format!("pr-{}-r{}.md", req.pr_number, req.review_id));
-        tokio::fs::write(&path, md.as_bytes()).await?;
-
-        // Persist the reconciled feedback set (→ agent_review_feedback, C15) before the draft
-        // row, so a reader that sees the draft also sees its items.
-        self.agent
-            .record_feedback(agent_core::FeedbackRound {
-                review_id: req.review_id.clone(),
-                repo: req.repo.clone(),
-                pr_number: req.pr_number,
-                items: reconciled,
-            })
-            .await;
-
         // The condensed and one-line versions, from the model's narrative only (not the
-        // grounded-facts appendix). Fail-soft: the draft is recorded either way.
-        let (condensed, one_line) =
-            condense_narrative(&self.agent, &req.narrative, &req.review_id).await;
+        // grounded-facts appendix). Fail-soft: the draft is recorded either way. The call
+        // runs alongside writing the `.md` and the feedback, not after them.
+        let condense = condense_narrative(&self.agent, &req.narrative, &req.review_id);
+        let write = async {
+            let md = agent_review::render_draft(
+                &req.facts,
+                &req.narrative,
+                &prior_status,
+                req.elapsed,
+                reviewed_at_ms,
+            );
+            let dir = req.workspace.join("reviews");
+            tokio::fs::create_dir_all(&dir).await?;
+            let path = dir.join(format!("pr-{}-r{}.md", req.pr_number, req.review_id));
+            tokio::fs::write(&path, md.as_bytes()).await?;
+
+            // Persist the reconciled feedback set (→ agent_review_feedback, C15) before the
+            // draft row, so a reader that sees the draft also sees its items.
+            self.agent
+                .record_feedback(agent_core::FeedbackRound {
+                    review_id: req.review_id.clone(),
+                    repo: req.repo.clone(),
+                    pr_number: req.pr_number,
+                    items: reconciled,
+                })
+                .await;
+            Ok::<_, agent_core::Error>(path)
+        };
+        let ((condensed, one_line), path) = tokio::join!(condense, write);
+        let path = path?;
 
         let rec = agent_core::ReviewDraftRecord {
             // Who asked for this round (S19); later rows of the review copy the record.

@@ -199,6 +199,8 @@ pub fn clamp_condensed(v: &Value, p: CondenseParams) -> Result<Condensed, Conden
         .and_then(Value::as_array)
         .ok_or(CondenseError::Shape("bullets is not an array"))?;
     let one_line = match obj.get("one_line") {
+        // The schema requires `one_line`, so a validated reply always has it. Tolerating
+        // its absence here is defense in depth for a caller that skips validation.
         None => "",
         Some(Value::String(s)) => s.as_str(),
         Some(_) => return Err(CondenseError::Shape("one_line is not a string")),
