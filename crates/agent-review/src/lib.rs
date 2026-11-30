@@ -12,6 +12,7 @@ mod callgraph;
 mod churn;
 mod cochange;
 mod collector;
+pub mod condense;
 mod digest;
 mod gochecks;
 mod gomod;

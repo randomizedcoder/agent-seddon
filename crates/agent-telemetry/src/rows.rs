@@ -336,6 +336,10 @@ pub struct ReviewDraftRow {
     pub pr_created_at_ms: u64,
     /// When the review was drafted (Unix ms); carried onto later rows.
     pub reviewed_at_ms: u64,
+    /// The condensed review (`- …` bullet lines, at most 4 KiB); `''` when none.
+    pub condensed: String,
+    /// The one-line review (at most 280 characters); `''` when none.
+    pub one_line: String,
 }
 
 impl ReviewDraftRow {
@@ -362,6 +366,8 @@ impl ReviewDraftRow {
             approved_by: d.approved_by.clone(),
             pr_created_at_ms: d.pr_created_at_ms,
             reviewed_at_ms: d.reviewed_at_ms,
+            condensed: d.condensed.clone(),
+            one_line: d.one_line.clone(),
         })
     }
 }
@@ -1119,6 +1125,8 @@ mod tests {
             approved_by: String::new(),
             pr_created_at_ms: 0,
             reviewed_at_ms: 0,
+            condensed: String::new(),
+            one_line: String::new(),
         };
         let row = ReviewDraftRow::from_event(&draft_event(rec)).expect("draft row");
         assert_eq!(row.user, "u");

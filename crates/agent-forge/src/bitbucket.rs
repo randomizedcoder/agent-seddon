@@ -394,4 +394,18 @@ mod tests {
         };
         assert!(err.contains("no API token"), "got: {err}");
     }
+
+    /// desc: Bitbucket names the PR's opened time `created_on`; it becomes Unix ms, and
+    /// anything else (another forge's field name, a non-string, junk) is 0 (unknown).
+    /// expect: `created_at_ms`.
+    #[rstest]
+    #[case::positive_created_on("created_on is read", serde_json::json!({"created_on": "2026-11-20T14:03:05Z"}), 1_795_183_385_000)]
+    #[case::negative_created_at_ignored("created_at is another forge's name", serde_json::json!({"created_at": "2026-11-20T14:03:05Z"}), 0)]
+    #[case::negative_missing("no opened time", serde_json::json!({}), 0)]
+    #[case::corner_fraction_and_offset("the forge's own format", serde_json::json!({"created_on": "2026-11-20T14:03:05.123456+00:00"}), 1_795_183_385_123)]
+    #[case::adversarial_number("a number, not text", serde_json::json!({"created_on": 1_795_183_385}), 0)]
+    #[case::adversarial_junk("not a time", serde_json::json!({"created_on": "yesterday; DROP TABLE"}), 0)]
+    fn created_at_field_cases(#[case] desc: &str, #[case] v: serde_json::Value, #[case] want: u64) {
+        assert_eq!(to_pr(&v).created_at_ms, want, "{desc}");
+    }
 }

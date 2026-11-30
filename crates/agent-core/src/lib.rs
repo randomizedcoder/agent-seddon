@@ -6578,6 +6578,16 @@ pub struct ReviewDraftRecord {
     /// `review_id` (supersede, skip, post), so it stays the drafting time.
     #[serde(default)]
     pub reviewed_at_ms: u64,
+    /// The condensed review: up to nine `- …` bullet lines (at most 4 KiB), generated from
+    /// the narrative after drafting. Empty when condensing failed or hasn't run. Carried
+    /// onto status rows like the rest of the record. A history *list* fills it with only a
+    /// `…` marker (present or not); a lookup by id loads the text.
+    #[serde(default)]
+    pub condensed: String,
+    /// The one-line review (at most 280 characters): the verdict and the main push-back,
+    /// or "No blocking issues found.". Empty when condensing failed or hasn't run.
+    #[serde(default)]
+    pub one_line: String,
 }
 
 impl ReviewDraftRecord {
@@ -6622,6 +6632,9 @@ impl ReviewDraftRecord {
             pr_created_at_ms: facts.meta.pr_created_at_ms,
             // The drafter stamps it when it writes the draft.
             reviewed_at_ms: 0,
+            // The drafter condenses after rendering.
+            condensed: String::new(),
+            one_line: String::new(),
         }
     }
 }

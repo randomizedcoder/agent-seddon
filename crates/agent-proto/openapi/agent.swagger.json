@@ -8175,6 +8175,10 @@
         },
         "truncated": {
           "type": "boolean"
+        },
+        "condensedBody": {
+          "type": "string",
+          "description": "The condensed review: up to nine `- …` bullet lines, at most 4 KiB. Empty when the\ndraft has none."
         }
       }
     },
@@ -10810,6 +10814,14 @@
           "type": "string",
           "format": "uint64",
           "description": "When the review was drafted, Unix milliseconds; 0 for a draft from before this\nfield existed."
+        },
+        "oneLine": {
+          "type": "string",
+          "description": "The one-line review (at most 280 characters): the verdict and the main push-back.\nEmpty when the draft has none."
+        },
+        "hasCondensed": {
+          "type": "boolean",
+          "description": "Whether the draft has a condensed review. The text itself comes from GetReview."
         }
       },
       "description": "One persisted review draft's METADATA (review-fleet C14). Mirrors the non-body\nfields of `agent_core::ReviewDraftRecord` — the `.md` body is fetched separately\nvia `GetReview` (it is large + LLM-authored, so it is never bundled into a list).\n`repo` is the roster repo key (`owner__name`); `status` is one of drafted |\napproved | posted | superseded | skipped."

@@ -196,9 +196,10 @@ impl GrpcFleet {
         match unary!(self, get_review, req) {
             Ok(resp) => {
                 let resp = resp.into_inner();
-                let record = resp.meta.map(record_from_summary).ok_or_else(|| {
+                let mut record = resp.meta.map(record_from_summary).ok_or_else(|| {
                     Error::Fleet("get_review: reply missing draft metadata".into())
                 })?;
+                record.condensed = resp.condensed_body;
                 Ok(Some(DraftBody {
                     record,
                     body: resp.body,
@@ -260,6 +261,14 @@ fn record_from_summary(s: pb::ReviewSummary) -> ReviewDraftRecord {
         approved_by: s.approved_by,
         pr_created_at_ms: s.pr_created_at_ms,
         reviewed_at_ms: s.reviewed_at_ms,
+        // A summary says only whether there is a condensed review; GetReview carries the
+        // text. Keep the history list's `…` marker, so `is_empty()` means the same.
+        condensed: if s.has_condensed {
+            "…".into()
+        } else {
+            String::new()
+        },
+        one_line: s.one_line,
     }
 }
 
