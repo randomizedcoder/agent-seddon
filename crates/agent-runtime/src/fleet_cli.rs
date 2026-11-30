@@ -441,6 +441,8 @@ mod tests {
             approved_by: String::new(),
             pr_created_at_ms: 0,
             reviewed_at_ms: 0,
+            condensed: String::new(),
+            one_line: String::new(),
         }
     }
 

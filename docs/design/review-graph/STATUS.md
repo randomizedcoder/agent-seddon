@@ -16,7 +16,9 @@ Legend: ⬜ not started · 🟡 in progress · ✅ merged.
 | 1c-ii | Mirror upkeep: `refs/fleet/pr` retention, aged `tmp_pack`/`.keep` sweep, `agent_fleet_mirror_bytes` + `mirror_max_bytes`, old-shape (`clone --mirror`) migration as a maintenance job, an off-path refresh of tags and non-target branches, a `.stale` sweep that renames then deletes without the clone lock, a typed `Error::MirrorCloning`, an async clone-lock retry (no `thread::sleep` on a worker) with a deterministic patience test, a best-effort pre-swap `.stale` delete, an unopenable foreign lock failing closed, a symlinked-root `root_is_mirror` row | [05](05-nix-and-native-analysis.md#prerequisite-files-changed-0-increment-1) | ⬜ | — |
 | 1c-iii | Remote and fallback: a `FetchBranch` RPC for `GrpcRepo`, forge file-list fallback for a failed diff, a stronger reftable readiness signal, the fleet's 30 s re-poll while a mirror clones | [05](05-nix-and-native-analysis.md#prerequisite-files-changed-0-increment-1) | ⬜ | — |
 | 1b | Work queues + worker pools: (i) in-process stage pools (fetch/ground/review/finish/index) with per-stage worker counts and per-repo/tenant caps; (ii) durable `FleetJobQueue` (memory + Postgres, SKIP LOCKED claim, leases, retries, coalescing); (iii) multi-process with affinity, graceful shutdown, portal stage view | [06](06-work-queue.md) | ⬜ | — |
-| 2 | Condensed review on the single-session path: `agent_review::condense()`, record + ClickHouse column + rows/history, proto + gen, roster `post`, approve posting switch, portal tab | [03](03-condensed-review.md) | ⬜ | — |
+| 2a | Condensed and one-line reviews generated and stored: `agent_review::condense` (prompt, shape-only schema, clamp), the drafter's fail-soft `Summarize` call, record + ClickHouse columns + rows/history, `ReviewSummary.one_line`/`has_condensed` + `GetReviewReply.condensed_body`, the router's `summarize` rule, #737's two test carries | [03](03-condensed-review.md#as-built-2a) | ✅ | #738 |
+| 2b | What Approve posts: roster `post` (full / condensed / one line / both) + a per-approve override, `<details>` escaping and the comment budget; editing both short versions with `expected_body_sha256` and `condensed_stale` | [03](03-condensed-review.md#posting) | ⬜ | — |
+| 2c | Portal: Concise and One-line tabs, the Approve dialog's choice, the roster row's Post setting (contact sheet) | [03](03-condensed-review.md#portal) | ⬜ | — |
 | 3 | Pipeline document kind: `review_step`/`ground`/`assemble`/`condense` schema rows, validator rules, `GraphService` describe/validate | [01](01-review-graph.md) | ⬜ | — |
 | 4 | `PhaseRunner` + fleet wiring: roster `graph`, `review-fleet.textproto`, `0009_condense.md`, fallbacks, step metrics | [02](02-pipeline-executor.md) | ⬜ | — |
 | 5a-i | Index when a repo is added: per-row search index of the default branch queued by the sync pass, manifest, `knowledge/status.json` + `FleetSession.index`, metrics, disk guard, GC of 2 generations | [04](04-repo-knowledge.md#as-built-5a-i) | ✅ | #687 |
@@ -41,6 +43,11 @@ single-session review also uses the richer brief. 3 → 4 next. 6 and 7 are inde
 
 ## As-built log
 
+- **2026-11-30** — Increment 2a opened. Increment 2 is split in three (2a generate and store,
+  2b post and edit, 2c portal). The user asked for a third version: one line of at most 280
+  characters with the verdict and the main push-back. The condense call returns it next to the
+  bullets. See [03 § As-built 2a](03-condensed-review.md#as-built-2a) for where 2a departs from
+  the design.
 - **2026-11-02** — Increment 0 opened. Wrote README (decisions, checklist → graph mapping,
   trade-offs, open questions) and 01–05. Grounded the anchors against main `e9c57b6f`. Line numbers are hints at that commit (main has since moved, e.g. `orchestrator.rs` by ~35–50 lines after #679/#680). Navigate by the symbol named beside each anchor, and each increment re-grounds the anchors it touches.
 - **2026-11-02** — Increment 1 opened. Re-grounded the root cause on l2: the nixpkgs mirror held

@@ -110,7 +110,8 @@ It runs on the **narrative** (the model's review), not on the grounded-facts app
   query and `draft_by_id`), and map it in `record_from_row` (`:258`).
 - **Proto.** In `crates/agent-proto/proto/agent/v1/review_fleet.proto`, all changes are
   additive, so `buf breaking` passes:
-  - `ReviewSummary.has_condensed = 14` (`bool`, so the list can show a marker without the text).
+  - `ReviewSummary.has_condensed = 17` (`bool`, so the list can show a marker without the text)
+    and `ReviewSummary.one_line = 16` (as built in 2a).
   - `GetReviewReply.condensed_body = 4`.
   - `UpdateReviewRequest.condensed_body = 3` gets explicit presence (proto3 `optional`).
     Absent means "leave it alone", and `""` means "clear it"; a plain proto3 `string` can't
@@ -250,3 +251,44 @@ The `condense()` clamp table, rstest with a description and an expected outcome 
 There are also roster `post` cases (`adversarial_unknown_variant_rejected`), posting choice
 cases (including `corner_both_with_empty_condensed_posts_full`), and a ClickHouse row
 round-trip.
+
+## As-built 2a
+
+Increment 2a generates and stores the short versions; posting (2b) and the portal (2c) follow.
+Where it departs from the design above:
+
+- **A one-line version.** The user asked for one line with the verdict and the main push-back.
+  The same call returns `{"bullets": [...], "one_line": "..."}`. `one_line` is cleaned like a
+  bullet and cut to 280 characters (`ONE_LINE_MAX_CHARS`); with no must-fix it reads "No
+  blocking issues found.". It is stored as `ReviewDraftRecord.one_line` and ClickHouse
+  `one_line String DEFAULT ''`, and crosses as `ReviewSummary.one_line = 16`.
+- **A shape-only schema.** The draft-07 validator enforces the whole schema, so `maxItems` and
+  `maxLength` would turn a too-long reply into a failure. The schema states the shape (an object
+  with exactly `bullets` and `one_line`, `minItems: 1`, `minLength: 1`) and gives the limits in
+  `description` strings; the clamp enforces them. Too many or too-long bullets are cut, as
+  designed.
+- **The prompt is a const** in `condense.rs`, not a `0009_condense.md` fragment: it is part of
+  the contract the clamp tests pin. The graph's `condense` node (increment 4) can still override
+  it. The review is passed between `<<<REVIEW` / `REVIEW>>>` markers and the prompt says it is data.
+- **The clamp, per line:** whitespace and control characters become single spaces; leading
+  `>`, `-`/`*`/`+`/`#` runs followed by a space, and fence openers are stripped; reference
+  definitions are dropped; outside code spans (CommonMark backtick runs, with escaped backticks
+  honoured), autolinks become their URL, HTML comments and tags are removed, inline links and
+  images become their text (to a fixpoint, so nesting can't rebuild one), a remaining `](` is
+  broken, a stray `<` before a tag name is escaped, and bare `http(s)://`, `ftp://` and `www.`
+  URLs are wrapped in a code span whose fence is one backtick longer than any run on the line.
+  The line is cut to its budget with `…` and re-cleaned, shrinking the budget if wrapping grew it.
+- **Proto numbers.** `ReviewSummary.one_line = 16`, `has_condensed = 17`;
+  `GetReviewReply.condensed_body = 4`. 2b's `condensed_stale` / `body_sha256` take 5 and 6.
+- **A list reads a marker.** `list_drafts` projects `if(condensed = '', '', '…') AS condensed`, so
+  a 10,000-row fetch doesn't carry 4 KiB per row. Status rows (supersede, skip, post) are built
+  from `draft_by_id` / `prior`, which read the text, so the marker is never written back.
+- **The call.** `EngineDrafter::draft` runs it after writing the `.md` and before `record_draft`:
+  `Agent::complete_structured` with one repair, a 180 s timeout, `RouteRole::Summarize`
+  (`config/fleet-review-router.toml` sends `summarize` to the heavy tier). A blank narrative
+  isn't sent. Every failure is logged and leaves both fields empty.
+
+- **Carried to 2b** (from #738's review): make the list's `…` marker impossible to persist (a
+  `has_condensed` flag or a check in `record_draft`, one shared marker constant, supersede through
+  the same status-row helper); and decide reference-style links (`[text][1]`) before posting the
+  condensed text next to the full body, whose `[1]: https://…` definition could activate them.

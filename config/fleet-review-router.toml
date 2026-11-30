@@ -122,6 +122,12 @@ tier = "light"
 match  = { role = "review" }
 prefer = { tags = ["reasoning"], tier = "heavy" }
 
+# Condensing a finished review into bullets and one line → the heavy tier too, not
+# the local floor: the short versions are what gets posted.
+[[route.rules]]
+match  = { role = "summarize" }
+prefer = { tier = "heavy" }
+
 # Judging → GLM (tagged "judge").
 [[route.rules]]
 match  = { role = "judge" }

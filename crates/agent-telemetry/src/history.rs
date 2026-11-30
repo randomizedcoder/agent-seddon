@@ -64,13 +64,17 @@ const _: () = assert!(FEEDBACK_FETCH_CAP == 10_000);
 /// DESC LIMIT` bounds the fetch to [`DRAFT_FETCH_CAP`] newest rows; [`finalize_drafts`] then
 /// dedups newest-per-`review_id` (order-independently) and applies the output cap. The `10000`
 /// literal is `DRAFT_FETCH_CAP` — kept in sync by `positive_list_drafts_sql_bounds_the_fetch`.
+/// A list reads only whether a draft has a condensed review (`'…'` when it has, `''` when not),
+/// not the up-to-4 KiB text, so a 10,000-row fetch stays small; `draft_by_id` reads the
+/// text.
 macro_rules! drafts_query {
     ($where:literal) => {
         concat!(
             "SELECT session_id, user, ts, review_id, repo, pr_number, head_sha, \
              risk_score, gate_failed, n_findings, files_changed, additions, \
              deletions, draft_path, status, requested_by, approved_by, \
-             pr_created_at_ms, reviewed_at_ms \
+             pr_created_at_ms, reviewed_at_ms, \
+             if(condensed = '', '', '…') AS condensed, one_line \
              FROM agent_review_drafts",
             $where,
             " ORDER BY ts DESC LIMIT 10000"
@@ -274,6 +278,8 @@ fn record_from_row(r: ReviewDraftRow) -> ReviewDraftRecord {
         approved_by: r.approved_by,
         pr_created_at_ms: r.pr_created_at_ms,
         reviewed_at_ms: r.reviewed_at_ms,
+        condensed: r.condensed,
+        one_line: r.one_line,
     }
 }
 
@@ -307,7 +313,7 @@ impl FleetHistory for ClickHouseHistory {
                         "SELECT session_id, user, ts, review_id, repo, pr_number, head_sha, \
                             risk_score, gate_failed, n_findings, files_changed, additions, \
                             deletions, draft_path, status, requested_by, approved_by, \
-                            pr_created_at_ms, reviewed_at_ms \
+                            pr_created_at_ms, reviewed_at_ms, condensed, one_line \
                        FROM agent_review_drafts \
                       WHERE repo = $1 AND pr_number = $2 \
                       ORDER BY ts DESC LIMIT 1",
@@ -352,7 +358,7 @@ impl FleetHistory for ClickHouseHistory {
                     "SELECT session_id, user, ts, review_id, repo, pr_number, head_sha, \
                             risk_score, gate_failed, n_findings, files_changed, additions, \
                             deletions, draft_path, status, requested_by, approved_by, \
-                            pr_created_at_ms, reviewed_at_ms \
+                            pr_created_at_ms, reviewed_at_ms, condensed, one_line \
                        FROM agent_review_drafts \
                       WHERE review_id = $1 \
                       ORDER BY ts DESC LIMIT 1",
@@ -427,6 +433,8 @@ mod tests {
             approved_by: "acme/bob".into(),
             pr_created_at_ms: 0,
             reviewed_at_ms: 0,
+            condensed: String::new(),
+            one_line: String::new(),
         };
         let rec = record_from_row(row);
         assert_eq!(rec.requested_by, ["acme/alice"], "S19 requesters carried");
@@ -468,6 +476,8 @@ mod tests {
             approved_by: String::new(),
             pr_created_at_ms: 0,
             reviewed_at_ms: 0,
+            condensed: String::new(),
+            one_line: String::new(),
         }
     }
 
@@ -741,6 +751,11 @@ mod tests {
         assert!(
             sql.contains(&format!("LIMIT {DRAFT_FETCH_CAP}")),
             "fetch bounded to DRAFT_FETCH_CAP ({DRAFT_FETCH_CAP}): {sql}"
+        );
+        // A list reads a presence marker, never the up-to-4 KiB condensed text.
+        assert!(
+            sql.contains("if(condensed = '', '', '…') AS condensed, one_line"),
+            "list reads only the condensed marker: {sql}"
         );
     }
 

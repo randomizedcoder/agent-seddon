@@ -99,6 +99,8 @@ fn summary_from_record(r: ReviewDraftRecord) -> pb::ReviewSummary {
         approved_by: r.approved_by,
         pr_created_at_ms: r.pr_created_at_ms,
         reviewed_at_ms: r.reviewed_at_ms,
+        one_line: r.one_line,
+        has_condensed: !r.condensed.is_empty(),
     }
 }
 
@@ -580,10 +582,12 @@ impl pb::review_fleet_service_server::ReviewFleetService for ReviewFleetSvc {
                 .await
                 .map_err(|e| status_from_error(&e))?
                 .ok_or_else(|| Status::not_found("no persisted draft for this review_id"))?;
+            let condensed_body = body.record.condensed.clone();
             Ok(Response::new(pb::GetReviewReply {
                 meta: Some(summary_from_record(body.record)),
                 body: body.body,
                 truncated: body.truncated,
+                condensed_body,
             }))
         }
         .instrument(sp);

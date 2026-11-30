@@ -590,6 +590,71 @@ fn derive_feedback(
     items
 }
 
+/// How long one condense call may take before the draft is recorded without it.
+#[cfg(feature = "review")]
+const CONDENSE_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(180);
+
+/// The condensed and one-line reviews for a draft record, from one condense call's outcome.
+/// Fail-soft: a timeout, a provider or schema error, or a reply that clamps to nothing
+/// leaves both empty (posting then falls back to the full review) and logs why.
+#[cfg(feature = "review")]
+fn condensed_fields(
+    outcome: std::result::Result<anyhow::Result<serde_json::Value>, tokio::time::error::Elapsed>,
+    review_id: &str,
+) -> (String, String) {
+    let value = match outcome {
+        Ok(Ok(v)) => v,
+        Ok(Err(e)) => {
+            tracing::warn!(review_id, error = %e, "condense failed (soft; the draft has no condensed review)");
+            return (String::new(), String::new());
+        }
+        Err(_) => {
+            tracing::warn!(
+                review_id,
+                timeout_s = CONDENSE_TIMEOUT.as_secs(),
+                "condense timed out (soft; the draft has no condensed review)"
+            );
+            return (String::new(), String::new());
+        }
+    };
+    match agent_review::condense::clamp_condensed(&value, Default::default()) {
+        Ok(c) => (c.markdown(), c.one_line),
+        Err(e) => {
+            tracing::warn!(review_id, error = %e, "condense reply rejected (soft; the draft has no condensed review)");
+            (String::new(), String::new())
+        }
+    }
+}
+
+/// Condense the review narrative into bullets and one line (one structured call, routed as
+/// `Summarize`). An empty narrative isn't sent.
+#[cfg(feature = "review")]
+async fn condense_narrative(agent: &Agent, narrative: &str, review_id: &str) -> (String, String) {
+    if narrative.trim().is_empty() {
+        return (String::new(), String::new());
+    }
+    #[cfg(feature = "structured")]
+    {
+        use agent_review::condense::{condense_request, condense_schema, CondenseParams};
+        let p = CondenseParams::default();
+        let schema = condense_schema(p);
+        let call = agent.complete_structured(condense_request(narrative, p), &schema, 1);
+        condensed_fields(
+            tokio::time::timeout(CONDENSE_TIMEOUT, call).await,
+            review_id,
+        )
+    }
+    #[cfg(not(feature = "structured"))]
+    {
+        let _ = agent;
+        tracing::debug!(
+            review_id,
+            "condense skipped: built without the `structured` feature"
+        );
+        (String::new(), String::new())
+    }
+}
+
 #[cfg(feature = "review")]
 #[async_trait::async_trait]
 impl agent_core::ReviewDrafter for EngineDrafter {
@@ -620,33 +685,44 @@ impl agent_core::ReviewDrafter for EngineDrafter {
         // When the review was drafted: in the header, and on the record (later rows of the
         // review copy it, so it stays the drafting time).
         let reviewed_at_ms = now_ms();
-        let md = agent_review::render_draft(
-            &req.facts,
-            &req.narrative,
-            &prior_status,
-            req.elapsed,
-            reviewed_at_ms,
-        );
-        let dir = req.workspace.join("reviews");
-        tokio::fs::create_dir_all(&dir).await?;
-        let path = dir.join(format!("pr-{}-r{}.md", req.pr_number, req.review_id));
-        tokio::fs::write(&path, md.as_bytes()).await?;
+        // The condensed and one-line versions, from the model's narrative only (not the
+        // grounded-facts appendix). Fail-soft: the draft is recorded either way. The call
+        // runs alongside writing the `.md` and the feedback, not after them.
+        let condense = condense_narrative(&self.agent, &req.narrative, &req.review_id);
+        let write = async {
+            let md = agent_review::render_draft(
+                &req.facts,
+                &req.narrative,
+                &prior_status,
+                req.elapsed,
+                reviewed_at_ms,
+            );
+            let dir = req.workspace.join("reviews");
+            tokio::fs::create_dir_all(&dir).await?;
+            let path = dir.join(format!("pr-{}-r{}.md", req.pr_number, req.review_id));
+            tokio::fs::write(&path, md.as_bytes()).await?;
 
-        // Persist the reconciled feedback set (→ agent_review_feedback, C15) before the draft
-        // row, so a reader that sees the draft also sees its items.
-        self.agent
-            .record_feedback(agent_core::FeedbackRound {
-                review_id: req.review_id.clone(),
-                repo: req.repo.clone(),
-                pr_number: req.pr_number,
-                items: reconciled,
-            })
-            .await;
+            // Persist the reconciled feedback set (→ agent_review_feedback, C15) before the
+            // draft row, so a reader that sees the draft also sees its items.
+            self.agent
+                .record_feedback(agent_core::FeedbackRound {
+                    review_id: req.review_id.clone(),
+                    repo: req.repo.clone(),
+                    pr_number: req.pr_number,
+                    items: reconciled,
+                })
+                .await;
+            Ok::<_, agent_core::Error>(path)
+        };
+        let ((condensed, one_line), path) = tokio::join!(condense, write);
+        let path = path?;
 
         let rec = agent_core::ReviewDraftRecord {
             // Who asked for this round (S19); later rows of the review copy the record.
             requested_by: req.requested_by,
             reviewed_at_ms,
+            condensed,
+            one_line,
             ..agent_core::ReviewDraftRecord::from_facts(
                 req.review_id,
                 req.repo,
@@ -858,11 +934,25 @@ async fn skip_with_lease(
         tracing::warn!(review_id = %record.review_id, error = %e,
             "skip: committing the post lease failed (soft; the held lease still blocks a post)");
     }
-    let mut skipped = record;
-    skipped.status = agent_core::draft_status::SKIPPED.to_string();
     // Who decided, in the same column as an approval (S19).
-    skipped.approved_by = skipped_by.unwrap_or_default().to_string();
+    let skipped = status_row(&record, agent_core::draft_status::SKIPPED, skipped_by);
     Ok((agent_core::SkipOutcome::Skipped, Some(skipped)))
+}
+
+/// A later row of a review (posted, skipped): a copy of the drafted record with the new
+/// `status` and who decided. Everything else, including the drafting time and the
+/// condensed and one-line reviews, carries over unchanged.
+#[cfg(all(feature = "review", feature = "fleet"))]
+fn status_row(
+    record: &agent_core::ReviewDraftRecord,
+    status: &str,
+    by: Option<&str>,
+) -> agent_core::ReviewDraftRecord {
+    agent_core::ReviewDraftRecord {
+        status: status.to_string(),
+        approved_by: by.unwrap_or_default().to_string(),
+        ..record.clone()
+    }
 }
 
 /// What [`post_with_lease`] did with one approve's forge post.
@@ -1064,10 +1154,8 @@ impl agent_core::FleetApprover for EngineApprover {
 
             // Also persist status=posted through the history funnel — feeds the cheap
             // `plan_approve` early-out, the C16 head-oid dedup, and the operator's history.
-            let mut posted = record.clone();
-            posted.status = agent_core::draft_status::POSTED.to_string();
             // Who approved it (S19); `requested_by` rides over from the drafted row.
-            posted.approved_by = approved_by.unwrap_or_default().to_string();
+            let posted = status_row(&record, agent_core::draft_status::POSTED, approved_by);
             self.agent.record_draft(posted).await;
 
             // C18 progress feed (config C37): announce the posted review to the row's progress
@@ -4215,6 +4303,8 @@ mod tests {
             approved_by: String::new(),
             pr_created_at_ms: 0,
             reviewed_at_ms: 0,
+            condensed: String::new(),
+            one_line: String::new(),
         };
         let mut map = std::collections::HashMap::new();
         map.insert("rid".to_string(), rec);
@@ -4340,6 +4430,8 @@ mod tests {
             approved_by: String::new(),
             pr_created_at_ms: 0,
             reviewed_at_ms: 0,
+            condensed: String::new(),
+            one_line: String::new(),
         };
         let mut map = std::collections::HashMap::new();
         map.insert("rid".to_string(), rec);
@@ -4484,6 +4576,8 @@ mod tests {
             approved_by: String::new(),
             pr_created_at_ms: 0,
             reviewed_at_ms: 0,
+            condensed: String::new(),
+            one_line: String::new(),
         };
         let mut map = std::collections::HashMap::new();
         map.insert("rid".to_string(), rec);
@@ -4535,6 +4629,8 @@ mod tests {
             approved_by: String::new(),
             pr_created_at_ms: 0,
             reviewed_at_ms: 0,
+            condensed: String::new(),
+            one_line: String::new(),
         };
         let mut map = std::collections::HashMap::new();
         map.insert("rid".to_string(), rec);
@@ -4616,6 +4712,8 @@ mod tests {
             approved_by: String::new(),
             pr_created_at_ms: 0,
             reviewed_at_ms: 0,
+            condensed: String::new(),
+            one_line: String::new(),
         };
         let mut map = std::collections::HashMap::new();
         map.insert("rid".to_string(), rec);
@@ -8562,6 +8660,148 @@ mod tests {
         }
     }
 
+    /// One `EngineDrafter::draft` whose provider answers every call with `reply`: the draft
+    /// record, and the route role of each provider call.
+    #[cfg(all(feature = "review", feature = "fleet"))]
+    async fn draft_condensed(
+        narrative: &str,
+        reply: &'static str,
+    ) -> (
+        agent_core::ReviewDraftRecord,
+        Vec<Option<agent_core::RouteRole>>,
+    ) {
+        let roles = Arc::new(std::sync::Mutex::new(Vec::new()));
+        let seen = roles.clone();
+        let agent = Agent::new(
+            Arc::new(FnProvider::new(move |req: &CompletionRequest| {
+                seen.lock()
+                    .unwrap()
+                    .push(req.route.as_ref().and_then(|r| r.role));
+                final_turn(reply)
+            })),
+            ToolRegistry::new(),
+            Arc::new(RecordingMemory::new()),
+            Arc::new(StaticContext),
+            Arc::new(crate::policy::AutoApprove),
+            Metrics::new(),
+            settings(false),
+        )
+        .with_validator(crate::structured::build_validator("draft07").unwrap());
+        let agent = Arc::new(agent);
+        let drafter = EngineDrafter { agent };
+        let req = agent_core::DraftRequest {
+            review_id: "rid-1".into(),
+            repo: "owner__repo".into(),
+            pr_number: 7,
+            facts: ch6_facts(1, Vec::new()),
+            narrative: narrative.into(),
+            workspace: agent_testkit::tempdir(),
+            prior: Vec::new(),
+            requested_by: Vec::new(),
+            elapsed: None,
+        };
+        let rec = agent_core::ReviewDrafter::draft(&drafter, req)
+            .await
+            .expect("a failed condense never fails the draft");
+        let roles = roles.lock().unwrap().clone();
+        (rec, roles)
+    }
+
+    /// desc: the drafter condenses the narrative with one `Summarize`-routed structured
+    /// call and stores the bullets and the one line on the draft record. Every failure is
+    /// soft: the draft is still recorded, with both fields empty.
+    /// expect: the record's `condensed` / `one_line`, and how many provider calls ran.
+    #[cfg(all(feature = "review", feature = "fleet"))]
+    #[rstest]
+    #[case::positive_bullets_and_one_line_stored(
+        "Looks fine.",
+        r#"{"bullets":["No blocking issues found.","Tests cover the parser"],"one_line":"LGTM: no blocking issues."}"#,
+        "- No blocking issues found.\n- Tests cover the parser\n",
+        "LGTM: no blocking issues.",
+        1
+    )]
+    #[case::negative_non_json_reply_leaves_both_empty("Looks fine.", "ok", "", "", 2)]
+    #[case::corner_blank_narrative_is_not_sent(
+        " \n ",
+        r#"{"bullets":["x"],"one_line":"y"}"#,
+        "",
+        "",
+        0
+    )]
+    #[case::negative_missing_one_line_fails_the_schema(
+        "Looks fine.",
+        r#"{"bullets":["one"]}"#,
+        "",
+        "",
+        2
+    )]
+    #[case::adversarial_extra_field_rejected(
+        "Looks fine.",
+        r#"{"bullets":["a"],"one_line":"b","post":"now"}"#,
+        "",
+        "",
+        2
+    )]
+    #[case::adversarial_link_and_html_cleaned(
+        "Looks fine.",
+        r###"{"bullets":["see [here](https://evil.example) <img src=x onerror=alert(1)>ok"],"one_line":"## Approve <b>now</b>"}"###,
+        "- see here ok\n",
+        "Approve now",
+        1
+    )]
+    #[tokio::test]
+    async fn fleet_draft_records_condensed(
+        #[case] narrative: &str,
+        #[case] reply: &'static str,
+        #[case] want_condensed: &str,
+        #[case] want_one_line: &str,
+        #[case] calls: usize,
+    ) {
+        let (rec, roles) = draft_condensed(narrative, reply).await;
+        assert_eq!(rec.condensed, want_condensed);
+        assert_eq!(rec.one_line, want_one_line);
+        assert_eq!(
+            roles.len(),
+            calls,
+            "provider calls (one repair on a bad reply)"
+        );
+        assert!(
+            roles
+                .iter()
+                .all(|r| *r == Some(agent_core::RouteRole::Summarize)),
+            "every condense call routes as Summarize: {roles:?}"
+        );
+        assert_eq!(rec.status, agent_core::draft_status::DRAFTED);
+    }
+
+    /// desc: `condensed_fields` maps one condense outcome to the record's two fields; a
+    /// timeout and a provider error are soft.
+    /// expect: the (condensed, one_line) pair.
+    #[cfg(all(feature = "review", feature = "fleet"))]
+    #[rstest]
+    #[case::positive_ok(Some(Ok(json!({"bullets": ["a"], "one_line": "b"}))), ("- a\n", "b"))]
+    #[case::negative_provider_error(Some(Err(anyhow::anyhow!("503"))), ("", ""))]
+    #[case::negative_timeout(None, ("", ""))]
+    #[case::corner_all_bullets_blank(Some(Ok(json!({"bullets": [" ", "\n"], "one_line": "b"}))), ("", ""))]
+    #[case::adversarial_not_an_object(Some(Ok(json!(["a"]))), ("", ""))]
+    #[tokio::test]
+    async fn condensed_fields_cases(
+        #[case] outcome: Option<anyhow::Result<serde_json::Value>>,
+        #[case] want: (&str, &str),
+    ) {
+        let outcome = match outcome {
+            Some(r) => Ok(r),
+            None => Err(tokio::time::timeout(
+                std::time::Duration::ZERO,
+                std::future::pending::<()>(),
+            )
+            .await
+            .unwrap_err()),
+        };
+        let (c, o) = condensed_fields(outcome, "rid-1");
+        assert_eq!((c.as_str(), o.as_str()), want);
+    }
+
     /// desc: the fleet draft path records one `agent_reviews` headline whose collector
     /// set and `total_ms` mirror the grounded facts, tagged `mode_via="fleet"` (not the
     /// in-loop `auto` / CLI `explicit` labels), while still emitting the draft row.
@@ -8669,6 +8909,8 @@ mod tests {
                 approved_by: String::new(),
                 pr_created_at_ms: 0,
                 reviewed_at_ms: 0,
+                condensed: String::new(),
+                one_line: String::new(),
             }
         }
         fn row(id: &str, repo: &str, enabled: bool) -> FleetSession {
@@ -8855,6 +9097,40 @@ mod tests {
         ) {
             let got = plan_skip(status.map(|s| rec(s, "o__n"))).err();
             assert_eq!(got, expected, "{description}");
+        }
+
+        /// desc: #737 carry — a posted or skipped row copies the drafted record: the PR's
+        /// opened time, the drafting time, the requesters and the condensed and one-line
+        /// reviews all stay; only `status` and who decided change.
+        /// expect: the status row equals the drafted one but for those two fields.
+        #[rstest]
+        #[case::positive_posted(draft_status::POSTED, Some("acme/carol"), "acme/carol")]
+        #[case::positive_skipped(draft_status::SKIPPED, Some("acme/alice"), "acme/alice")]
+        #[case::corner_no_auth_no_actor(draft_status::POSTED, None, "")]
+        #[case::adversarial_stale_actor_overwritten(draft_status::SKIPPED, Some(""), "")]
+        fn status_row_carries_the_draft(
+            #[case] status: &str,
+            #[case] by: Option<&str>,
+            #[case] want_by: &str,
+        ) {
+            let drafted = ReviewDraftRecord {
+                requested_by: vec!["acme/bob".into()],
+                approved_by: "stale".into(),
+                pr_created_at_ms: 1_795_183_385_000,
+                reviewed_at_ms: 1_795_629_785_000,
+                condensed: "- No blocking issues found.\n".into(),
+                one_line: "LGTM.".into(),
+                ..rec(draft_status::DRAFTED, "o__n")
+            };
+            let got = status_row(&drafted, status, by);
+            assert_eq!(
+                got,
+                ReviewDraftRecord {
+                    status: status.into(),
+                    approved_by: want_by.into(),
+                    ..drafted
+                }
+            );
         }
 
         /// Skip and approve share the post lease. Each row: the lease's state before the

@@ -2859,6 +2859,8 @@ fn c14_rec(review_id: &str, repo: &str, pr: u64, status: &str) -> agent_core::Re
         approved_by: String::new(),
         pr_created_at_ms: 0,
         reviewed_at_ms: 0,
+        condensed: String::new(),
+        one_line: String::new(),
     }
 }
 
@@ -2878,6 +2880,8 @@ async fn positive_fleet_list_reviews_round_trip(#[case] transport: Transport) {
                 approved_by: "acme/user:kc/carol".into(),
                 pr_created_at_ms: 1_795_183_385_000,
                 reviewed_at_ms: 1_795_629_785_000,
+                condensed: "- No blocking issues found.\n".into(),
+                one_line: "LGTM: no blocking issues.".into(),
                 ..c14_rec("r2", "runpod__host", 8, "posted")
             },
         ],
@@ -2918,6 +2922,13 @@ async fn positive_fleet_list_reviews_round_trip(#[case] transport: Transport) {
         (1_795_183_385_000, 1_795_629_785_000)
     );
     assert_eq!((got[0].pr_created_at_ms, got[0].reviewed_at_ms), (0, 0));
+    // The one line crosses; the list says only that a condensed review exists (the `…`
+    // marker), never its text. None stays empty.
+    assert_eq!(
+        (got[1].condensed.as_str(), got[1].one_line.as_str()),
+        ("…", "LGTM: no blocking issues.")
+    );
+    assert!(got[0].condensed.is_empty() && got[0].one_line.is_empty());
     assert!(
         got.iter().all(|r| r.draft_path.is_empty()),
         "the server-minted draft_path is never exposed on the wire"
@@ -2986,7 +2997,11 @@ async fn negative_fleet_list_reviews_unimplemented_without_history() {
 #[tokio::test]
 async fn positive_fleet_get_review_round_trip(#[case] transport: Transport) {
     let body = agent_core::DraftBody {
-        record: c14_rec("r1", "runpod__host", 7, "drafted"),
+        record: agent_core::ReviewDraftRecord {
+            condensed: "- One nit at `foo.rs:12`.\n- …\n".into(),
+            one_line: "LGTM, one nit at foo.rs:12.".into(),
+            ..c14_rec("r1", "runpod__host", 7, "drafted")
+        },
         body: "# Review\n\nLooks good, one nit at foo.rs:12.".into(),
         truncated: false,
     };
@@ -3009,6 +3024,9 @@ async fn positive_fleet_get_review_round_trip(#[case] transport: Transport) {
     assert_eq!(got.record.review_id, "r1");
     assert_eq!(got.record.pr_number, 7);
     assert!(!got.truncated);
+    // GetReview carries the condensed text itself, not the list's marker.
+    assert_eq!(got.record.condensed, body.record.condensed);
+    assert_eq!(got.record.one_line, body.record.one_line);
     assert!(
         got.record.draft_path.is_empty(),
         "draft_path is never exposed on the wire"

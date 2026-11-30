@@ -188,6 +188,11 @@ message ReviewSummary {
   // When the review was drafted, Unix milliseconds; 0 for a draft from before this
   // field existed.
   uint64 reviewed_at_ms = 15;
+  // The one-line review (at most 280 characters): the verdict and the main push-back.
+  // Empty when the draft has none.
+  string one_line = 16;
+  // Whether the draft has a condensed review. The text itself comes from GetReview.
+  bool has_condensed = 17;
 }
 
 // List persisted review drafts (review-fleet C14). All filters are optional AND-ed
@@ -219,6 +224,9 @@ message GetReviewReply {
   ReviewSummary meta = 1;
   string body = 2;
   bool truncated = 3;
+  // The condensed review: up to nine `- …` bullet lines, at most 4 KiB. Empty when the
+  // draft has none.
+  string condensed_body = 4;
 }
 
 // Rewrite a draft's markdown body in place (review-fleet C14, the portal's GitHub-style edit).

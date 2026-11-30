@@ -322,4 +322,18 @@ mod tests {
         };
         assert!(err.contains("no API token"), "got: {err}");
     }
+
+    /// desc: GitLab names the PR's opened time `created_at`; it becomes Unix ms, and
+    /// anything else (another forge's field name, a non-string, junk) is 0 (unknown).
+    /// expect: `created_at_ms`.
+    #[rstest]
+    #[case::positive_created_at("created_at is read", serde_json::json!({"created_at": "2026-11-20T14:03:05Z"}), 1_795_183_385_000)]
+    #[case::negative_created_on_ignored("created_on is another forge's name", serde_json::json!({"created_on": "2026-11-20T14:03:05Z"}), 0)]
+    #[case::negative_missing("no opened time", serde_json::json!({}), 0)]
+    #[case::corner_fraction_and_offset("the forge's own format", serde_json::json!({"created_at": "2026-11-20T14:03:05.123Z"}), 1_795_183_385_123)]
+    #[case::adversarial_number("a number, not text", serde_json::json!({"created_at": 1_795_183_385}), 0)]
+    #[case::adversarial_junk("not a time", serde_json::json!({"created_at": "yesterday; DROP TABLE"}), 0)]
+    fn created_at_field_cases(#[case] desc: &str, #[case] v: serde_json::Value, #[case] want: u64) {
+        assert_eq!(to_mr(&v).created_at_ms, want, "{desc}");
+    }
 }

@@ -274,6 +274,21 @@ Fleet tab computes it from *now* (`portal/lib/src/review_times.dart`): the detai
 `PR opened … (5d 3h ago) · reviewed … (2h ago)` and each list row `opened 5d 3h ago`. A timestamp
 outside `DateTime`'s range shows nothing.
 
+**Each draft also has a condensed and a one-line version.** After writing the `.md`, the drafter
+asks the model to condense its own narrative (not the grounded-facts appendix) into up to nine
+`- …` bullets, must-fix first, and one line of at most 280 characters: the verdict and the main
+push-back, or "No blocking issues found.". It is one structured call routed as `Summarize`
+([`agent_review::condense`](../../crates/agent-review/src/condense.rs)), with a 180 s timeout and
+one repair. The reply is untrusted: its shape is checked, then every bullet and the line are
+flattened to one line, cut to length, and stripped of headings, list and quote markers, links,
+images, autolinks, reference definitions and HTML; bare URLs are wrapped in a code span so they
+render inert. Condensing is fail-soft: on a timeout, an error or a reply that clamps to nothing,
+the draft is recorded without the short versions. Both ride on the draft row (ClickHouse columns
+`condensed`, `one_line`) and over the wire: `ReviewSummary.one_line` and `has_condensed` in a list,
+the condensed text in `GetReviewReply.condensed_body`. A history list reads only a presence marker,
+never the up-to-4 KiB text. Posting them is the next increment; today Approve still posts the full
+review.
+
 **Review session tools are rooted at the PR.** Grounding reads the worktree, and so must the
 model's own tools. The orchestrator passes a
 [`ReviewWorkspace`](../../crates/agent-core/src/lib.rs) `{ worktree, repo }` (the per-review

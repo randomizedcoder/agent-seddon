@@ -1521,6 +1521,8 @@ mod tests {
             approved_by: String::new(),
             pr_created_at_ms: 0,
             reviewed_at_ms: 0,
+            condensed: String::new(),
+            one_line: String::new(),
         }
     }
 
@@ -3359,8 +3361,16 @@ mod tests {
         let host = Arc::new(FakeHost::new(0));
         let grounder = FakeGrounder::ok("brief");
         let drafter = FakeDrafter::ok();
+        // A drafted record with its times and condensed reviews set: superseding keeps them.
+        let prior = agent_core::ReviewDraftRecord {
+            pr_created_at_ms: 1_795_183_385_000,
+            reviewed_at_ms: 1_795_629_785_000,
+            condensed: "- No blocking issues found.\n".into(),
+            one_line: "LGTM.".into(),
+            ..draft_rec("OLD_HEAD", "drafted")
+        };
         let history = FakeHistory::with_prior(PriorReview {
-            last_draft: Some(draft_rec("OLD_HEAD", "drafted")),
+            last_draft: Some(prior.clone()),
             open_items: vec![],
         });
         let o = orch(roster, repo.clone(), host.clone())
@@ -3385,6 +3395,14 @@ mod tests {
         assert_eq!(sup.len(), 1, "the stale draft was superseded once");
         assert_eq!(sup[0].status, "superseded");
         assert_eq!(sup[0].head_sha, "OLD_HEAD");
+        // #737 carry: only the status changes; the drafting time and the rest stay.
+        assert_eq!(
+            sup[0],
+            agent_core::ReviewDraftRecord {
+                status: "superseded".into(),
+                ..prior
+            }
+        );
         assert!(o.join("web", 42).await);
         assert_eq!(host.reviews_len(), 1, "the fresh review ran");
     }
