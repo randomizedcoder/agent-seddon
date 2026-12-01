@@ -54,6 +54,9 @@ const FleetSession$json = {
       '6': '.agent.v1.FleetIndexStatus',
       '10': 'index'
     },
+    {'1': 'pr_authors', '3': 17, '4': 3, '5': 9, '10': 'prAuthors'},
+    {'1': 'max_prs', '3': 18, '4': 1, '5': 13, '10': 'maxPrs'},
+    {'1': 'post', '3': 19, '4': 1, '5': 9, '10': 'post'},
   ],
 };
 
@@ -68,7 +71,8 @@ final $typed_data.Uint8List fleetSessionDescriptor = $convert.base64Decode(
     'ZWQSHQoKY3JlYXRlZF9hdBgMIAEoA1IJY3JlYXRlZEF0Eh0KCnVwZGF0ZWRfYXQYDSABKANSCX'
     'VwZGF0ZWRBdBIZCghmb3JnZV9pZBgOIAEoCVIHZm9yZ2VJZBIhCgx0cmFuc3BvcnRfaWQYDyAB'
     'KAlSC3RyYW5zcG9ydElkEjAKBWluZGV4GBAgASgLMhouYWdlbnQudjEuRmxlZXRJbmRleFN0YX'
-    'R1c1IFaW5kZXg=');
+    'R1c1IFaW5kZXgSHQoKcHJfYXV0aG9ycxgRIAMoCVIJcHJBdXRob3JzEhcKB21heF9wcnMYEiAB'
+    'KA1SBm1heFBycxISCgRwb3N0GBMgASgJUgRwb3N0');
 
 @$core.Deprecated('Use fleetIndexStatusDescriptor instead')
 const FleetIndexStatus$json = {
@@ -218,12 +222,14 @@ const ApproveRequest$json = {
   '1': 'ApproveRequest',
   '2': [
     {'1': 'review_id', '3': 1, '4': 1, '5': 9, '10': 'reviewId'},
+    {'1': 'post', '3': 2, '4': 1, '5': 9, '10': 'post'},
   ],
 };
 
 /// Descriptor for `ApproveRequest`. Decode as a `google.protobuf.DescriptorProto`.
 final $typed_data.Uint8List approveRequestDescriptor = $convert.base64Decode(
-    'Cg5BcHByb3ZlUmVxdWVzdBIbCglyZXZpZXdfaWQYASABKAlSCHJldmlld0lk');
+    'Cg5BcHByb3ZlUmVxdWVzdBIbCglyZXZpZXdfaWQYASABKAlSCHJldmlld0lkEhIKBHBvc3QYAi'
+    'ABKAlSBHBvc3Q=');
 
 @$core.Deprecated('Use approveReplyDescriptor instead')
 const ApproveReply$json = {
@@ -258,6 +264,8 @@ const ReviewSummary$json = {
     {'1': 'approved_by', '3': 13, '4': 1, '5': 9, '10': 'approvedBy'},
     {'1': 'pr_created_at_ms', '3': 14, '4': 1, '5': 4, '10': 'prCreatedAtMs'},
     {'1': 'reviewed_at_ms', '3': 15, '4': 1, '5': 4, '10': 'reviewedAtMs'},
+    {'1': 'one_line', '3': 16, '4': 1, '5': 9, '10': 'oneLine'},
+    {'1': 'has_condensed', '3': 17, '4': 1, '5': 8, '10': 'hasCondensed'},
   ],
 };
 
@@ -271,7 +279,8 @@ final $typed_data.Uint8List reviewSummaryDescriptor = $convert.base64Decode(
     'Rpb25zEhwKCWRlbGV0aW9ucxgKIAEoDVIJZGVsZXRpb25zEhYKBnN0YXR1cxgLIAEoCVIGc3Rh'
     'dHVzEiEKDHJlcXVlc3RlZF9ieRgMIAMoCVILcmVxdWVzdGVkQnkSHwoLYXBwcm92ZWRfYnkYDS'
     'ABKAlSCmFwcHJvdmVkQnkSJwoQcHJfY3JlYXRlZF9hdF9tcxgOIAEoBFINcHJDcmVhdGVkQXRN'
-    'cxIkCg5yZXZpZXdlZF9hdF9tcxgPIAEoBFIMcmV2aWV3ZWRBdE1z');
+    'cxIkCg5yZXZpZXdlZF9hdF9tcxgPIAEoBFIMcmV2aWV3ZWRBdE1zEhkKCG9uZV9saW5lGBAgAS'
+    'gJUgdvbmVMaW5lEiMKDWhhc19jb25kZW5zZWQYESABKAhSDGhhc0NvbmRlbnNlZA==');
 
 @$core.Deprecated('Use listReviewsRequestDescriptor instead')
 const ListReviewsRequest$json = {
@@ -337,13 +346,19 @@ const GetReviewReply$json = {
     },
     {'1': 'body', '3': 2, '4': 1, '5': 9, '10': 'body'},
     {'1': 'truncated', '3': 3, '4': 1, '5': 8, '10': 'truncated'},
+    {'1': 'condensed_body', '3': 4, '4': 1, '5': 9, '10': 'condensedBody'},
+    {'1': 'condensed_stale', '3': 5, '4': 1, '5': 8, '10': 'condensedStale'},
+    {'1': 'body_sha256', '3': 6, '4': 1, '5': 9, '10': 'bodySha256'},
   ],
 };
 
 /// Descriptor for `GetReviewReply`. Decode as a `google.protobuf.DescriptorProto`.
 final $typed_data.Uint8List getReviewReplyDescriptor = $convert.base64Decode(
     'Cg5HZXRSZXZpZXdSZXBseRIrCgRtZXRhGAEgASgLMhcuYWdlbnQudjEuUmV2aWV3U3VtbWFyeV'
-    'IEbWV0YRISCgRib2R5GAIgASgJUgRib2R5EhwKCXRydW5jYXRlZBgDIAEoCFIJdHJ1bmNhdGVk');
+    'IEbWV0YRISCgRib2R5GAIgASgJUgRib2R5EhwKCXRydW5jYXRlZBgDIAEoCFIJdHJ1bmNhdGVk'
+    'EiUKDmNvbmRlbnNlZF9ib2R5GAQgASgJUg1jb25kZW5zZWRCb2R5EicKD2NvbmRlbnNlZF9zdG'
+    'FsZRgFIAEoCFIOY29uZGVuc2VkU3RhbGUSHwoLYm9keV9zaGEyNTYYBiABKAlSCmJvZHlTaGEy'
+    'NTY=');
 
 @$core.Deprecated('Use updateReviewRequestDescriptor instead')
 const UpdateReviewRequest$json = {
@@ -351,25 +366,59 @@ const UpdateReviewRequest$json = {
   '2': [
     {'1': 'review_id', '3': 1, '4': 1, '5': 9, '10': 'reviewId'},
     {'1': 'body', '3': 2, '4': 1, '5': 9, '10': 'body'},
+    {
+      '1': 'condensed_body',
+      '3': 3,
+      '4': 1,
+      '5': 9,
+      '9': 0,
+      '10': 'condensedBody',
+      '17': true
+    },
+    {
+      '1': 'expected_body_sha256',
+      '3': 4,
+      '4': 1,
+      '5': 9,
+      '10': 'expectedBodySha256'
+    },
+    {
+      '1': 'one_line',
+      '3': 5,
+      '4': 1,
+      '5': 9,
+      '9': 1,
+      '10': 'oneLine',
+      '17': true
+    },
+  ],
+  '8': [
+    {'1': '_condensed_body'},
+    {'1': '_one_line'},
   ],
 };
 
 /// Descriptor for `UpdateReviewRequest`. Decode as a `google.protobuf.DescriptorProto`.
 final $typed_data.Uint8List updateReviewRequestDescriptor = $convert.base64Decode(
     'ChNVcGRhdGVSZXZpZXdSZXF1ZXN0EhsKCXJldmlld19pZBgBIAEoCVIIcmV2aWV3SWQSEgoEYm'
-    '9keRgCIAEoCVIEYm9keQ==');
+    '9keRgCIAEoCVIEYm9keRIqCg5jb25kZW5zZWRfYm9keRgDIAEoCUgAUg1jb25kZW5zZWRCb2R5'
+    'iAEBEjAKFGV4cGVjdGVkX2JvZHlfc2hhMjU2GAQgASgJUhJleHBlY3RlZEJvZHlTaGEyNTYSHg'
+    'oIb25lX2xpbmUYBSABKAlIAVIHb25lTGluZYgBAUIRCg9fY29uZGVuc2VkX2JvZHlCCwoJX29u'
+    'ZV9saW5l');
 
 @$core.Deprecated('Use updateReviewReplyDescriptor instead')
 const UpdateReviewReply$json = {
   '1': 'UpdateReviewReply',
   '2': [
     {'1': 'status', '3': 1, '4': 1, '5': 9, '10': 'status'},
+    {'1': 'condensed_stale', '3': 2, '4': 1, '5': 8, '10': 'condensedStale'},
   ],
 };
 
 /// Descriptor for `UpdateReviewReply`. Decode as a `google.protobuf.DescriptorProto`.
 final $typed_data.Uint8List updateReviewReplyDescriptor = $convert.base64Decode(
-    'ChFVcGRhdGVSZXZpZXdSZXBseRIWCgZzdGF0dXMYASABKAlSBnN0YXR1cw==');
+    'ChFVcGRhdGVSZXZpZXdSZXBseRIWCgZzdGF0dXMYASABKAlSBnN0YXR1cxInCg9jb25kZW5zZW'
+    'Rfc3RhbGUYAiABKAhSDmNvbmRlbnNlZFN0YWxl');
 
 @$core.Deprecated('Use skipReviewRequestDescriptor instead')
 const SkipReviewRequest$json = {

@@ -355,3 +355,30 @@ Editing the short versions. Departures from [Editing](#editing) and the storage 
 - **Carried to 2c** (from #740's review): regenerate the `review_fleet` Dart stubs, and switch the
   portal's editor from `update_review` (empty hash, last-writer-wins) to sending
   `expected_body_sha256` and handling `conflict`.
+
+## As-built 2c
+
+The portal's Fleet tab ([`fleet_page.dart`](../../../portal/lib/src/pages/fleet_page.dart)):
+
+- **A version selector** (`fleet.detail.version`): Full / Concise / One line, next to View / Edit /
+  Preview, which apply to the selected version. A draft without a short version says so
+  (`fleet.detail.no_condensed`, `fleet.detail.no_one_line`). The one line is plain text; its
+  editor is one line (line breaks filtered) of at most 280 characters.
+- **Saving** sends the body every time, a short version only when it changed (absent leaves it
+  alone, an emptied one is sent as `""` and clears it), and `expected_body_sha256` from the read.
+  A `conflict` reply says so and reloads, discarding the edit. An unsaved edit of any version
+  disables Post review.
+- **The stale notice** (`fleet.detail.stale`) shows on the short-version tabs when the full
+  review was edited after them.
+- **The Approve dialog** has a "What to post" radio group (`fleet.approve.post.<wire>`), starting
+  on the roster row's `post` when the draft has that version, else Full; versions the draft
+  hasn't got are disabled. It always sends `ApproveRequest.post`.
+- **The roster dialog** has a Post dropdown (`fleet.session.dialog.post`); `buildSession` refuses
+  an unknown value.
+- **The list** shows each draft's one line under its row (`fleet.review.one_line.<id>`).
+- **Stubs.** `review_fleet.pb.dart` is hand-edited in its existing style (the pinned
+  `protoc-gen-dart` now emits a different API, so a regeneration would drift the whole tree);
+  `review_fleet.pbjson.dart` is regenerated (only new fields differ). They also gain the
+  missing `FleetSession.pr_authors`/`max_prs`.
+- The choice helpers are in [`post_choice.dart`](../../../portal/lib/src/post_choice.dart).
+
