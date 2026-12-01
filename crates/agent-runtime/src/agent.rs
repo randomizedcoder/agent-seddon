@@ -1385,8 +1385,6 @@ struct EngineDraftEditor {
     history: Arc<dyn agent_core::FleetHistory>,
     /// The fleet workspace root every draft path must resolve under (`[review_fleet] root`).
     fleet_root: PathBuf,
-    /// Records the edited short versions as a draft row, so the review list shows them.
-    agent: Arc<Agent>,
     /// One save at a time: the body check, the writes and the row are one step.
     lock: tokio::sync::Mutex<()>,
 }
@@ -1475,17 +1473,23 @@ impl agent_core::FleetDraftEditor for EngineDraftEditor {
                 one_line: record.one_line.clone(),
                 condensed_stale,
             };
-            let safe = confine_draft_path(&self.fleet_root, &sidecar_path(&record.draft_path))?;
+            let side_path = sidecar_path(&record.draft_path);
+            let safe = confine_draft_path(&self.fleet_root, &side_path)?;
+            let tmp = confine_draft_path(&self.fleet_root, &format!("{side_path}.tmp"))?;
             let json = serde_json::to_vec(&side)
                 .map_err(|e| agent_core::Error::Fleet(format!("draft sidecar: {e}")))?;
-            tokio::fs::write(&safe, json).await.map_err(|e| {
+            // Write then rename, so a reader (Approve) never sees a half-written sidecar.
+            tokio::fs::write(&tmp, json).await.map_err(|e| {
+                agent_core::Error::Fleet(format!("cannot write draft sidecar: {e}"))
+            })?;
+            tokio::fs::rename(&tmp, &safe).await.map_err(|e| {
                 agent_core::Error::Fleet(format!("cannot write draft sidecar: {e}"))
             })?;
         }
-        // The list reads the history, so record the edited short versions there too.
-        if short_changed {
-            self.agent.record_draft(record).await;
-        }
+        // No history row here: it would carry `status` from a read that may predate a post or
+        // skip still in flight (the history is eventually consistent), and land newer than it,
+        // reverting the status. The sidecar is the record of an edit until Approve, which lays
+        // it over the record, so the posted row carries the edited versions.
         Ok(agent_core::UpdateOutcome::Updated { condensed_stale })
     }
 }
@@ -2575,7 +2579,6 @@ impl Agent {
         Some(Arc::new(EngineDraftEditor {
             history,
             fleet_root,
-            agent: self.clone(),
             lock: tokio::sync::Mutex::new(()),
         }))
     }
@@ -4581,28 +4584,13 @@ mod tests {
 
     /// A tempdir fleet root with a draft `.md` at `<root>/runpod/host/reviews/pr-7-rrid.md`
     /// carrying `status`, plus the matching record. Returns `(root, editor)` ready to drive.
-    /// An editor over `history` and `root`, and the memory its draft rows land in.
-    fn test_editor(
-        history: Arc<dyn agent_core::FleetHistory>,
-        root: PathBuf,
-    ) -> (EngineDraftEditor, RecordingMemory) {
-        let memory = RecordingMemory::new();
-        let agent = Arc::new(Agent::new(
-            Arc::new(FnProvider::new(|_req: &CompletionRequest| final_turn("ok"))),
-            ToolRegistry::new(),
-            Arc::new(memory.clone()),
-            Arc::new(StaticContext),
-            Arc::new(crate::policy::AutoApprove),
-            Metrics::new(),
-            settings(false),
-        ));
-        let editor = EngineDraftEditor {
+    /// An editor over `history` and `root`.
+    fn test_editor(history: Arc<dyn agent_core::FleetHistory>, root: PathBuf) -> EngineDraftEditor {
+        EngineDraftEditor {
             history,
             fleet_root: root,
-            agent,
             lock: tokio::sync::Mutex::new(()),
-        };
-        (editor, memory)
+        }
     }
 
     /// A body-only edit with no hash check (the pre-2b-ii shape).
@@ -4641,18 +4629,13 @@ mod tests {
         };
         let mut map = std::collections::HashMap::new();
         map.insert("rid".to_string(), rec);
-        let editor = test_editor(Arc::new(MapHistory(map)), root.clone()).0;
+        let editor = test_editor(Arc::new(MapHistory(map)), root.clone());
         (root, editor)
     }
 
-    /// A drafted record with short versions, its `.md` ("ORIGINAL"), an editor and a reader
-    /// over it, and the memory the editor's draft rows land in.
-    fn short_setup() -> (
-        PathBuf,
-        EngineDraftEditor,
-        EngineDraftReader,
-        RecordingMemory,
-    ) {
+    /// A drafted record with short versions, its `.md` ("ORIGINAL"), and an editor and a
+    /// reader over it.
+    fn short_setup() -> (PathBuf, EngineDraftEditor, EngineDraftReader) {
         let root = agent_testkit::tempdir();
         let dir = root.join("runpod").join("host").join("reviews");
         std::fs::create_dir_all(&dir).unwrap();
@@ -4671,27 +4654,27 @@ mod tests {
             )
         };
         let map: std::collections::HashMap<_, _> = [("rid".to_string(), rec)].into();
-        let (editor, memory) = test_editor(Arc::new(MapHistory(map.clone())), root.clone());
+        let editor = test_editor(Arc::new(MapHistory(map.clone())), root.clone());
         let reader = EngineDraftReader {
             history: Arc::new(MapHistory(map)),
             fleet_root: root.clone(),
         };
-        (root, editor, reader, memory)
+        (root, editor, reader)
     }
 
     /// desc: 2b-ii — a save edits the body and/or the short versions; the short versions go
-    /// to the sidecar (read straight back) and to a draft row; the body hash refuses a stale
+    /// to the sidecar (read straight back, no history row); the body hash refuses a stale
     /// resend; editing the body marks the condensed review stale, editing that clears it.
-    /// expect: the outcome, then what a reader sees, and whether a draft row was recorded.
+    /// expect: the outcome, then what a reader sees.
     #[rstest]
-    #[case::positive_edit_condensed_saves("ORIGINAL", Some("- b\n"), None, true, "updated", ("ORIGINAL", "- b\n", "one", false), true)]
-    #[case::positive_edit_one_line_saves("ORIGINAL", None, Some("two"), true, "updated", ("ORIGINAL", "- a\n", "two", false), true)]
-    #[case::positive_edit_full_body_marks_condensed_stale("NEW", None, None, true, "updated", ("NEW", "- a\n", "one", true), false)]
-    #[case::corner_edit_condensed_only_leaves_stale_clear("ORIGINAL", Some("- b\n"), None, true, "updated", ("ORIGINAL", "- b\n", "one", false), true)]
-    #[case::corner_body_and_condensed_together_not_stale("NEW", Some("- b\n"), None, true, "updated", ("NEW", "- b\n", "one", false), true)]
-    #[case::corner_empty_condensed_body_clears("ORIGINAL", Some(""), Some(""), true, "updated", ("ORIGINAL", "", "", false), true)]
-    #[case::corner_nothing_changed_writes_nothing("ORIGINAL", None, None, true, "updated", ("ORIGINAL", "- a\n", "one", false), false)]
-    #[case::adversarial_stale_body_resend_rejected("NEW", Some("- b\n"), None, false, "conflict", ("ORIGINAL", "- a\n", "one", false), false)]
+    #[case::positive_edit_condensed_saves("ORIGINAL", Some("- b\n"), None, true, "updated", ("ORIGINAL", "- b\n", "one", false))]
+    #[case::positive_edit_one_line_saves("ORIGINAL", None, Some("two"), true, "updated", ("ORIGINAL", "- a\n", "two", false))]
+    #[case::positive_edit_full_body_marks_condensed_stale("NEW", None, None, true, "updated", ("NEW", "- a\n", "one", true))]
+    #[case::corner_edit_condensed_only_leaves_stale_clear("ORIGINAL", Some("- b\n"), None, true, "updated", ("ORIGINAL", "- b\n", "one", false))]
+    #[case::corner_body_and_condensed_together_not_stale("NEW", Some("- b\n"), None, true, "updated", ("NEW", "- b\n", "one", false))]
+    #[case::corner_empty_condensed_body_clears("ORIGINAL", Some(""), Some(""), true, "updated", ("ORIGINAL", "", "", false))]
+    #[case::corner_nothing_changed_writes_nothing("ORIGINAL", None, None, true, "updated", ("ORIGINAL", "- a\n", "one", false))]
+    #[case::adversarial_stale_body_resend_rejected("NEW", Some("- b\n"), None, false, "conflict", ("ORIGINAL", "- a\n", "one", false))]
     #[tokio::test]
     async fn update_short_versions(
         #[case] body: &str,
@@ -4700,10 +4683,9 @@ mod tests {
         #[case] fresh_sha: bool,
         #[case] want_tag: &str,
         #[case] want: (&str, &str, &str, bool),
-        #[case] want_row: bool,
     ) {
         use agent_core::{FleetDraftEditor, FleetDraftReader};
-        let (_root, editor, reader, memory) = short_setup();
+        let (_root, editor, reader) = short_setup();
         let sha = if fresh_sha {
             agent_core::body_sha256("ORIGINAL")
         } else {
@@ -4731,23 +4713,6 @@ mod tests {
             ),
             want
         );
-        let rows: Vec<_> = memory
-            .events()
-            .into_iter()
-            .filter_map(|e| e.draft)
-            .collect();
-        assert_eq!(!rows.is_empty(), want_row, "a draft row for the list");
-        if let Some(r) = rows.first() {
-            assert_eq!(
-                (r.condensed.as_str(), r.one_line.as_str()),
-                (want.1, want.2)
-            );
-            assert_eq!(
-                r.status,
-                agent_core::draft_status::DRAFTED,
-                "status unchanged"
-            );
-        }
     }
 
     /// desc: a sidecar that is malformed, oversized or a symlink out of the root is ignored:
@@ -4760,7 +4725,7 @@ mod tests {
     #[tokio::test]
     async fn hostile_sidecar_is_ignored(#[case] kind: &str) {
         use agent_core::FleetDraftReader;
-        let (root, _editor, reader, _) = short_setup();
+        let (root, _editor, reader) = short_setup();
         let side = root
             .join("runpod")
             .join("host")
@@ -4888,7 +4853,7 @@ mod tests {
         use agent_core::FleetDraftEditor;
         // An empty history ⇒ no draft resolves ⇒ NotFound (not an error).
         let root = agent_testkit::tempdir();
-        let editor = test_editor(Arc::new(MapHistory(std::collections::HashMap::new())), root).0;
+        let editor = test_editor(Arc::new(MapHistory(std::collections::HashMap::new())), root);
         assert_eq!(
             editor.update("nope", &body_edit("x")).await.unwrap(),
             agent_core::UpdateOutcome::NotFound
@@ -4953,7 +4918,7 @@ mod tests {
         };
         let mut map = std::collections::HashMap::new();
         map.insert("rid".to_string(), rec);
-        let editor = test_editor(Arc::new(MapHistory(map)), root).0;
+        let editor = test_editor(Arc::new(MapHistory(map)), root);
         assert_eq!(
             editor.update("rid", &body_edit("NEWBODY")).await.unwrap(),
             agent_core::UpdateOutcome::NotFound,
@@ -5003,7 +4968,7 @@ mod tests {
         };
         let mut map = std::collections::HashMap::new();
         map.insert("rid".to_string(), rec);
-        let editor = test_editor(Arc::new(MapHistory(map)), root).0;
+        let editor = test_editor(Arc::new(MapHistory(map)), root);
         assert!(
             editor.update("rid", &body_edit("PWNED")).await.is_err(),
             "a symlink escaping the fleet root must fail closed, not write the target"
@@ -5083,7 +5048,7 @@ mod tests {
         };
         let mut map = std::collections::HashMap::new();
         map.insert("rid".to_string(), rec);
-        let editor = test_editor(Arc::new(MapHistory(map)), root).0;
+        let editor = test_editor(Arc::new(MapHistory(map)), root);
         assert!(
             matches!(
                 editor.update("rid", &body_edit("PWNED")).await,

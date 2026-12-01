@@ -328,10 +328,12 @@ Editing the short versions. Departures from [Editing](#editing) and the storage 
 - **A sidecar, not a ClickHouse column.** The history is eventually consistent, so a save read
   straight back could show the old text. Edited short versions and `condensed_stale` go to
   `<draft>.md.short.json` next to the `.md` (confined, capped at 32 KiB, malformed or symlinked
-  out of the root is ignored). `GetReview` and Approve lay it over the record, so the posted
-  text is the edited one. The editor also records a draft row with the edited versions (same
-  status), so the list's `one_line` and `has_condensed` catch up. `condensed_stale` lives only
-  in the sidecar: the list doesn't need it.
+  out of the root is ignored; written to a temp file and renamed). `GetReview` and Approve lay
+  it over the record, so the posted text is the edited one, and the posted row records it.
+  The editor writes **no** history row: it would carry `status` from a read that may predate a
+  post or skip still in the flush window and land newer, reverting the status. So until a
+  draft is posted, the list's `one_line` / `has_condensed` show the generated versions.
+  `condensed_stale` lives only in the sidecar.
 - **Wire.** `UpdateReviewRequest`: `optional string condensed_body = 3`,
   `string expected_body_sha256 = 4`, `optional string one_line = 5` (absent leaves a field
   alone, `""` clears it). `UpdateReviewReply.condensed_stale = 2`, status `"conflict"`.

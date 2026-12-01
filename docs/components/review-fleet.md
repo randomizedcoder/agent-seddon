@@ -313,7 +313,8 @@ them into links. A draft from before condensing has no short versions and posts 
 `expected_body_sha256`: the `GetReviewReply.body_sha256` the edit started from. A mismatch
 answers `conflict` and writes nothing, so a stale resend can't revert someone else's save.
 Edits go to a sidecar next to the draft (`<draft>.md.short.json`), which GetReview and Approve
-read over the record, and to a draft row for the list. Editing the full body marks the
+read over the record; the posted row then records them. (The editor writes no history row, so
+the list shows the generated versions until then.) Editing the full body marks the
 condensed review stale (`condensed_stale`, in both replies) until it is edited too.
 
 **Review session tools are rooted at the PR.** Grounding reads the worktree, and so must the
