@@ -1481,7 +1481,13 @@ impl agent_core::FleetDraftEditor for EngineDraftEditor {
             };
             let side_path = sidecar_path(&record.draft_path);
             let safe = confine_draft_path(&self.fleet_root, &side_path)?;
-            let tmp = confine_draft_path(&self.fleet_root, &format!("{side_path}.tmp"))?;
+            // A temp name unique to this process and save, so two writers never share one.
+            static SEQ: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+            let n = SEQ.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+            let tmp = confine_draft_path(
+                &self.fleet_root,
+                &format!("{side_path}.{}.{n}.tmp", std::process::id()),
+            )?;
             let json = serde_json::to_vec(&side)
                 .map_err(|e| agent_core::Error::Fleet(format!("draft sidecar: {e}")))?;
             // Write then rename, so a reader (Approve) never sees a half-written sidecar.

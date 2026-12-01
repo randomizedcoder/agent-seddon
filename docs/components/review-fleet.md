@@ -315,7 +315,9 @@ answers `conflict` and writes nothing, so a stale resend can't revert someone el
 Edits go to a sidecar next to the draft (`<draft>.md.short.json`), which GetReview and Approve
 read over the record; the posted row then records them. (The editor writes no history row, so
 the list shows the generated versions until then.) Editing the full body marks the
-condensed review stale (`condensed_stale`, in both replies) until it is edited too.
+condensed review stale (`condensed_stale`, in both replies) until it is edited too. The short
+versions are saved before the body: if the body write then fails, they are already saved and
+the body is unchanged, so the same save can be retried.
 
 **Review session tools are rooted at the PR.** Grounding reads the worktree, and so must the
 model's own tools. The orchestrator passes a

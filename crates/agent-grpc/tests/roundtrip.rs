@@ -3324,6 +3324,7 @@ async fn positive_edit_full_body_marks_condensed_stale() {
 #[case::adversarial_one_line_newline(None, Some("a\n## Approve".to_string()))]
 #[case::adversarial_one_line_over_280(None, Some("x".repeat(281)))]
 #[case::adversarial_condensed_over_cap(Some("x".repeat(agent_core::MAX_EDIT_CONDENSED_BYTES + 1)), None)]
+#[case::adversarial_condensed_is_the_list_marker(Some(agent_core::CONDENSED_LIST_MARKER.to_string()), None)]
 #[tokio::test]
 async fn adversarial_fleet_update_bad_short_version_rejected(
     #[case] condensed: Option<String>,

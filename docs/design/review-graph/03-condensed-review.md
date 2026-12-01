@@ -352,4 +352,6 @@ Editing the short versions. Departures from [Editing](#editing) and the storage 
   list marker `…` is refused.
 - **The stale rule.** Editing the condensed review clears the flag; changing the body sets it
   when there is a condensed review; anything else keeps it. Editing only the one line leaves it.
-
+- **Carried to 2c** (from #740's review): regenerate the `review_fleet` Dart stubs, and switch the
+  portal's editor from `update_review` (empty hash, last-writer-wins) to sending
+  `expected_body_sha256` and handling `conflict`.

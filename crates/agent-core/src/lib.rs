@@ -7178,10 +7178,13 @@ pub struct DraftBody {
 /// the one it started from, so a save over someone else's newer body is refused.
 pub fn body_sha256(body: &str) -> String {
     use sha2::Digest;
-    sha2::Sha256::digest(body.as_bytes())
-        .iter()
-        .map(|b| format!("{b:02x}"))
-        .collect()
+    const HEX: &[u8; 16] = b"0123456789abcdef";
+    let mut out = String::with_capacity(64);
+    for b in sha2::Sha256::digest(body.as_bytes()) {
+        out.push(HEX[usize::from(b >> 4)] as char);
+        out.push(HEX[usize::from(b & 0xf)] as char);
+    }
+    out
 }
 
 /// Most bytes an edited condensed review may hold.
