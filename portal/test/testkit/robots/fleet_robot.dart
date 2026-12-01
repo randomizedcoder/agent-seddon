@@ -1,6 +1,7 @@
 import 'package:agent_portal/src/auth/capabilities.dart';
 import 'package:agent_portal/src/pages/fleet_page.dart';
 import 'package:flutter/material.dart';
+import 'package:agent_portal/src/post_choice.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 import '../fake_gateway.dart';
@@ -397,6 +398,37 @@ class FleetRobot extends Robot {
   }
 
   Future<void> editBody(String text) => enterText('fleet.detail.editor', text);
+  Future<void> editCondensed(String text) =>
+      enterText('fleet.detail.editor.concise', text);
+  Future<void> editOneLine(String text) =>
+      enterText('fleet.detail.editor.one_line', text);
+
+  /// Show the Full / Concise / One line version.
+  Future<void> selectVersion(String label) => selectMode(label);
+
+  /// In the Approve dialog: pick what to post, by its wire value.
+  Future<void> pickPost(String wire) async {
+    await tester.tap(byKey('fleet.approve.post.$wire'));
+    await tester.pump();
+  }
+
+  /// In the Approve dialog: whether the [wire] choice can be picked.
+  bool postChoiceEnabled(String wire) =>
+      (tester.widget(byKey('fleet.approve.post.$wire')) as RadioListTile<PostChoice>)
+          .enabled !=
+      false;
+
+  /// In the session dialog: choose the Post menu item labelled [label].
+  Future<void> pickSessionPost(String label) async {
+    await tester.ensureVisible(byKey('fleet.session.dialog.post'));
+    await tester.pump();
+    await tester.tap(byKey('fleet.session.dialog.post'));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 300));
+    await tester.tap(find.text(label, skipOffstage: false).last);
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 300));
+  }
 
   Future<void> save() {
     final before = log.countOf(_update);
@@ -412,9 +444,12 @@ class FleetRobot extends Robot {
   }
 
   // ── approve dialog (no controller — a plain confirm) ────────────────────────
+  /// Tap Post review; the dialog opens once the draft has been re-read.
   Future<void> openApprove() async {
     await tester.tap(byKey('fleet.detail.approve'));
     await tester.pump();
+    await pumpUntil(() => exists('fleet.approve.confirm'),
+        reason: 'the Approve dialog opens');
     await tester.pump(const Duration(milliseconds: 300));
   }
 

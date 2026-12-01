@@ -289,6 +289,10 @@ the draft is recorded without the short versions. Both ride on the draft row (Cl
 the condensed text in `GetReviewReply.condensed_body`. A history list reads only a presence marker,
 never the up-to-4 KiB text.
 
+**In the portal**, the Fleet tab shows each draft's one line in the list; the detail has
+Full / Concise / One line tabs, each editable; the Approve dialog asks what to post, starting on
+the row's choice; and the roster dialog sets the row's Post default.
+
 **Approve posts the version you choose.** The roster row's `post` sets the default; an
 `ApproveRequest.post` overrides it for one approval (an unknown value is `INVALID_ARGUMENT`).
 [`agent_review::post::post_body`](../../crates/agent-review/src/post.rs) composes the comment:

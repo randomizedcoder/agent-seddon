@@ -1,5 +1,7 @@
 import 'package:fixnum/fixnum.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart'
+    show FilteringTextInputFormatter, TextInputFormatter;
 import 'package:flutter_markdown/flutter_markdown.dart';
 import 'package:grpc/grpc.dart' show GrpcError;
 
@@ -7,6 +9,7 @@ import '../auth/capabilities.dart';
 import '../clients.dart';
 import '../gen/agent/v1/forge_registry.pb.dart';
 import '../gen/agent/v1/review_fleet.pb.dart';
+import '../post_choice.dart';
 import '../review_times.dart';
 import '../theme/seddon_colors.dart';
 import 'fleet_session_dialog.dart';
@@ -128,6 +131,23 @@ class _FleetPageState extends State<FleetPage> {
   List<ForgeCard>? _cards;
   String? _cardsError;
   ReviewSummary? _selected;
+  // The short versions a draft's detail pane last read (GetReview), by review id.
+  // The list comes from the history, which an edit doesn't update until the draft
+  // is posted, so Approve and the list row prefer these.
+  final Map<String, ({String condensed, String oneLine})> _shortSeen = {};
+
+  /// A draft's short versions: what was last read of it, else the list's (which
+  /// has only whether there is a condensed review, not its text).
+  ({bool hasCondensed, String condensed, String oneLine}) _short(
+          ReviewSummary r) =>
+      switch (_shortSeen[r.reviewId]) {
+        final seen? => (
+            hasCondensed: seen.condensed.trim().isNotEmpty,
+            condensed: seen.condensed,
+            oneLine: seen.oneLine,
+          ),
+        null => (hasCondensed: r.hasCondensed, condensed: '', oneLine: r.oneLine),
+      };
   bool _loading = true;
   String? _error;
   bool _showSessions = false;
@@ -181,6 +201,9 @@ class _FleetPageState extends State<FleetPage> {
       if (!mounted || gen != _reloadGen) return;
       setState(() {
         _reviews = reviews;
+        // Keep only what was read of drafts still listed.
+        final listed = {for (final r in reviews) r.reviewId};
+        _shortSeen.removeWhere((id, _) => !listed.contains(id));
         // The cap is on what the server sent, before [keeps] filtered it.
         _capped = listed.length >= _listCap;
         _sessions = sessions;
@@ -451,33 +474,119 @@ class _FleetPageState extends State<FleetPage> {
   }
 
   Future<void> _approve(ReviewSummary r) async {
+    // What to post: the row's choice, when the draft has that version.
+    // A draft names its repo, not its roster row; with two rows on one repo the
+    // first listed sets the default (the operator can still pick).
+    final rowPost =
+        _sessions.where((s) => s.repo == r.repo).firstOrNull?.post ?? '';
+    // Read the draft now: the list's short versions can be stale (another operator
+    // may have edited them), and the dialog shows what will be posted.
+    try {
+      final fresh = await widget.clients.fleet
+          .getReview(GetReviewRequest()..reviewId = r.reviewId);
+      _shortSeen[r.reviewId] =
+          (condensed: fresh.condensedBody, oneLine: fresh.meta.oneLine);
+    } catch (_) {
+      // Fall back to what is known; the agent falls back too.
+    }
+    if (!mounted) return;
+    final short = _short(r);
+    var choice = initialPostChoice(rowPost,
+        hasCondensed: short.hasCondensed, oneLine: short.oneLine);
     final ok = await showDialog<bool>(
       context: context,
-      builder: (ctx) => AlertDialog(
-        title: Text('Post review to PR #${r.prNumber}?'),
-        content: const Text(
-          'This posts the draft to the forge as a comment-only review. It '
-          'does not approve the PR or request changes. It is outward-facing '
-          'and cannot be taken back.',
+      builder: (ctx) => StatefulBuilder(
+        builder: (ctx, setDialog) => AlertDialog(
+          title: Text('Post review to PR #${r.prNumber}?'),
+          content: SizedBox(
+            width: 420,
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                const Text(
+                  'This posts the draft to the forge as a comment-only review. '
+                  'It does not approve the PR or request changes. It is '
+                  'outward-facing and cannot be taken back.',
+                ),
+                const SizedBox(height: 12),
+                Text('What to post', style: Theme.of(ctx).textTheme.titleSmall),
+                RadioGroup<PostChoice>(
+                  groupValue: choice,
+                  onChanged: (v) => setDialog(() => choice = v ?? choice),
+                  child: Column(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      for (final c in PostChoice.values)
+                        if (postChoiceAvailable(c,
+                                hasCondensed: short.hasCondensed,
+                                oneLine: short.oneLine)
+                            case final available)
+                          RadioListTile<PostChoice>(
+                            key: Key('fleet.approve.post.${c.wire}'),
+                            contentPadding: EdgeInsets.zero,
+                            dense: true,
+                            title: Text(c.label),
+                            value: c,
+                            // The agent would fall back, so don't offer a version
+                            // the draft hasn't got.
+                            enabled: available,
+                            subtitle:
+                                available ? null : const Text('This draft has none'),
+                          ),
+                    ],
+                  ),
+                ),
+                const SizedBox(height: 8),
+                // What will be posted, so the choice isn't made blind.
+                Container(
+                  key: const Key('fleet.approve.preview'),
+                  width: double.infinity,
+                  constraints: const BoxConstraints(maxHeight: 140),
+                  padding: const EdgeInsets.all(8),
+                  decoration: BoxDecoration(
+                    border: Border.all(color: Theme.of(ctx).dividerColor),
+                  ),
+                  child: SingleChildScrollView(
+                    child: Text(
+                      switch (choice) {
+                        PostChoice.full => 'The full review, as shown under Full.',
+                        PostChoice.oneLine => short.oneLine,
+                        PostChoice.condensed => short.condensed.isEmpty
+                            ? 'The concise version.'
+                            : short.condensed,
+                        PostChoice.both => short.condensed.isEmpty
+                            ? 'The concise version, then the full review collapsed.'
+                            : '${short.condensed}\n(then the full review, collapsed)',
+                      },
+                      style: Theme.of(ctx).textTheme.bodySmall,
+                    ),
+                  ),
+                ),
+              ],
+            ),
+          ),
+          actions: [
+            TextButton(
+              key: const Key('fleet.approve.cancel'),
+              onPressed: () => Navigator.pop(ctx, false),
+              child: const Text('Cancel'),
+            ),
+            FilledButton(
+              key: const Key('fleet.approve.confirm'),
+              onPressed: () => Navigator.pop(ctx, true),
+              child: const Text('Post review'),
+            ),
+          ],
         ),
-        actions: [
-          TextButton(
-            key: const Key('fleet.approve.cancel'),
-            onPressed: () => Navigator.pop(ctx, false),
-            child: const Text('Cancel'),
-          ),
-          FilledButton(
-            key: const Key('fleet.approve.confirm'),
-            onPressed: () => Navigator.pop(ctx, true),
-            child: const Text('Post review'),
-          ),
-        ],
       ),
     );
     if (ok != true) return;
     try {
       final reply = await widget.clients.fleet.approve(
-        ApproveRequest()..reviewId = r.reviewId,
+        ApproveRequest()
+          ..reviewId = r.reviewId
+          ..post = choice.wire,
       );
       switch (reply.status) {
         case 'posted':
@@ -748,6 +857,8 @@ class _FleetPageState extends State<FleetPage> {
                   readOnly: _view == _View.history,
                   onApprove: () => _approve(_selected!),
                   onSkip: () => _skip(_selected!),
+                  onShortVersions: (id, condensed, oneLine) => setState(() =>
+                      _shortSeen[id] = (condensed: condensed, oneLine: oneLine)),
                 ),
         ),
       ],
@@ -792,15 +903,29 @@ class _FleetPageState extends State<FleetPage> {
                       dense: SeddonColors.of(context).denseLists,
                       title: Text('PR #${r.prNumber} · ${r.repo}',
                           maxLines: 1, overflow: TextOverflow.ellipsis),
-                      subtitle: Text(
-                        [
-                          'risk ${r.riskScore.toStringAsFixed(2)}'
-                              '${r.gateFailed ? " · gate failed" : ""}',
-                          openedAgo(r, DateTime.now()),
-                          '${r.nFindings} static-analysis findings',
-                        ].whereType<String>().join(' · '),
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
+                      subtitle: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Text(
+                            [
+                              'risk ${r.riskScore.toStringAsFixed(2)}'
+                                  '${r.gateFailed ? " · gate failed" : ""}',
+                              openedAgo(r, DateTime.now()),
+                              '${r.nFindings} static-analysis findings',
+                            ].whereType<String>().join(' · '),
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                          ),
+                          // The one-line review, when the draft has one.
+                          if (_short(r).oneLine.trim().isNotEmpty)
+                            Text(
+                              _short(r).oneLine,
+                              key: Key('fleet.review.one_line.${r.reviewId}'),
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                              style: const TextStyle(fontStyle: FontStyle.italic),
+                            ),
+                        ],
                       ),
                       leading: _statusChip(r.status),
                       onTap: () => setState(() => _selected = r),
@@ -926,6 +1051,9 @@ class _FleetPageState extends State<FleetPage> {
 /// live preview of the edit buffer (GitHub-style edit/preview).
 enum _DetailMode { view, edit, preview }
 
+/// Which version of the draft the detail pane shows and edits.
+enum _Version { full, concise, oneLine }
+
 /// The right detail pane: fetches the selected draft's body (GetReview) and
 /// renders it as markdown, with an Edit/Preview toggle (Save → UpdateReview) and
 /// a Post review action. Keyed by review_id so selecting a different draft
@@ -946,7 +1074,13 @@ class _DraftDetail extends StatefulWidget {
     this.readOnly = false,
     required this.onApprove,
     required this.onSkip,
+    required this.onShortVersions,
   });
+
+  /// Reports the short versions each read of the draft found, so Approve offers
+  /// what was just saved.
+  final void Function(String reviewId, String condensed, String oneLine)
+      onShortVersions;
 
   @override
   State<_DraftDetail> createState() => _DraftDetailState();
@@ -954,7 +1088,16 @@ class _DraftDetail extends StatefulWidget {
 
 class _DraftDetailState extends State<_DraftDetail> {
   final _edit = TextEditingController();
+  final _editCondensed = TextEditingController();
+  final _editOneLine = TextEditingController();
   String? _body;
+  // The short versions as stored, the stale flag, and the body hash a save sends
+  // back so it never overwrites someone else's newer body.
+  String _condensed = '';
+  String _oneLine = '';
+  bool _condensedStale = false;
+  String _bodySha = '';
+  _Version _version = _Version.full;
   bool _truncated = false;
   bool _loading = true;
   bool _saving = false;
@@ -974,8 +1117,12 @@ class _DraftDetailState extends State<_DraftDetail> {
       widget.summary.status == 'skipped' ||
       !CapabilityScope.of(context).can('write', 'review');
 
-  /// The edit buffer differs from the persisted body.
-  bool get _dirty => _edit.text != (_body ?? '');
+  bool get _bodyDirty => _edit.text != (_body ?? '');
+  bool get _condensedDirty => _editCondensed.text != _condensed;
+  bool get _oneLineDirty => _editOneLine.text != _oneLine;
+
+  /// An edit buffer differs from what is stored.
+  bool get _dirty => _bodyDirty || _condensedDirty || _oneLineDirty;
 
   @override
   void initState() {
@@ -986,6 +1133,8 @@ class _DraftDetailState extends State<_DraftDetail> {
   @override
   void dispose() {
     _edit.dispose();
+    _editCondensed.dispose();
+    _editOneLine.dispose();
     super.dispose();
   }
 
@@ -1007,10 +1156,18 @@ class _DraftDetailState extends State<_DraftDetail> {
       if (!mounted) return;
       setState(() {
         _body = reply.body;
-        _edit.text = reply.body; // keep the edit buffer in sync with disk
+        _edit.text = reply.body; // keep the edit buffers in sync with disk
+        _condensed = reply.condensedBody;
+        _editCondensed.text = reply.condensedBody;
+        _oneLine = reply.meta.oneLine;
+        _editOneLine.text = reply.meta.oneLine;
+        _condensedStale = reply.condensedStale;
+        _bodySha = reply.bodySha256;
         _truncated = reply.truncated;
         _loading = false;
       });
+      widget.onShortVersions(
+          widget.summary.reviewId, reply.condensedBody, reply.meta.oneLine);
     } catch (e) {
       if (!mounted) return;
       // A draft with no readable body here (e.g. one minted under a different
@@ -1033,14 +1190,26 @@ class _DraftDetailState extends State<_DraftDetail> {
   Future<void> _save() async {
     setState(() => _saving = true);
     try {
-      final reply = await widget.clients.fleet.updateReview(
-        UpdateReviewRequest()
-          ..reviewId = widget.summary.reviewId
-          ..body = _edit.text,
-      );
+      // The body is always sent; a short version only when it changed (absent
+      // leaves it alone). The hash makes a save over a newer body a conflict.
+      final req = UpdateReviewRequest()
+        ..reviewId = widget.summary.reviewId
+        ..body = _edit.text
+        ..expectedBodySha256 = _bodySha;
+      if (_condensedDirty) req.condensedBody = _editCondensed.text;
+      if (_oneLineDirty) req.oneLine = _editOneLine.text;
+      final reply = await widget.clients.fleet.updateReview(req);
       switch (reply.status) {
         case 'updated':
-          _snack('Saved.');
+          _snack(reply.condensedStale
+              ? 'Saved. The concise version may no longer match the full review.'
+              : 'Saved.');
+          if (!mounted) return;
+          setState(() => _mode = _DetailMode.view);
+          await _fetch();
+        case 'conflict':
+          _snack('Someone else changed this draft since you opened it. '
+              'Reloaded; your edits were not saved.');
           if (!mounted) return;
           setState(() => _mode = _DetailMode.view);
           await _fetch();
@@ -1146,6 +1315,24 @@ class _DraftDetailState extends State<_DraftDetail> {
             ],
           ),
         ),
+        // Which version: the full review, the concise bullets, the one line.
+        if (!_loading && _error == null && !_unavailable)
+          Padding(
+            padding: const EdgeInsets.fromLTRB(16, 0, 16, 8),
+            child: Align(
+              alignment: Alignment.centerLeft,
+              child: SegmentedButton<_Version>(
+                key: const Key('fleet.detail.version'),
+                segments: const [
+                  ButtonSegment(value: _Version.full, label: Text('Full')),
+                  ButtonSegment(value: _Version.concise, label: Text('Concise')),
+                  ButtonSegment(value: _Version.oneLine, label: Text('One line')),
+                ],
+                selected: {_version},
+                onSelectionChanged: (v) => setState(() => _version = v.first),
+              ),
+            ),
+          ),
         // Mode toggle + Save. A locked draft has no editor — view only. Hidden
         // when there's no readable body here (an unavailable/cross-root draft).
         if (!_loading && _error == null && !_unavailable)
@@ -1191,7 +1378,9 @@ class _DraftDetailState extends State<_DraftDetail> {
                     ),
                   FilledButton.tonalIcon(
                     key: const Key('fleet.detail.save'),
-                    onPressed: (_dirty && !_saving) ? _save : null,
+                    // A truncated read would overwrite the full draft (the body is
+                    // sent with every save, whichever version is edited).
+                    onPressed: (_dirty && !_saving && !_truncated) ? _save : null,
                     icon: _saving
                         ? const SizedBox(
                             width: 16,
@@ -1214,6 +1403,18 @@ class _DraftDetailState extends State<_DraftDetail> {
                 'full draft with this shortened copy. Do not save.',
                 style: TextStyle(
                     color: Theme.of(context).colorScheme.onErrorContainer)),
+          ),
+        if (_condensedStale && _version != _Version.full)
+          Container(
+            key: const Key('fleet.detail.stale'),
+            width: double.infinity,
+            color: Theme.of(context).colorScheme.tertiaryContainer,
+            padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 6),
+            child: Text(
+                'The full review was edited after this version was made, so it '
+                'may no longer match. Check it before posting it.',
+                style: TextStyle(
+                    color: Theme.of(context).colorScheme.onTertiaryContainer)),
           ),
         const Divider(height: 1),
         Expanded(child: _content()),
@@ -1245,29 +1446,85 @@ class _DraftDetailState extends State<_DraftDetail> {
       case _DetailMode.edit:
         return Padding(
           padding: const EdgeInsets.all(16),
-          child: TextField(
-            key: const Key('fleet.detail.editor'),
-            controller: _edit,
-            maxLines: null,
-            expands: true,
-            textAlignVertical: TextAlignVertical.top,
-            keyboardType: TextInputType.multiline,
-            style: SeddonColors.of(context).mono.copyWith(fontSize: SeddonColors.of(context).sp(13)),
-            decoration: const InputDecoration(
-              border: OutlineInputBorder(),
-              alignLabelWithHint: true,
-              hintText: 'Draft markdown…',
-            ),
-            // Refresh the dirty/Save state as the operator types.
-            onChanged: (_) => setState(() {}),
-          ),
+          child: switch (_version) {
+            _Version.full => _editor(
+                const Key('fleet.detail.editor'), _edit, 'Draft markdown…'),
+            _Version.concise => _editor(const Key('fleet.detail.editor.concise'),
+                _editCondensed, '- One bullet per line…'),
+            _Version.oneLine => Align(
+                alignment: Alignment.topLeft,
+                child: TextField(
+                  key: const Key('fleet.detail.editor.one_line'),
+                  controller: _editOneLine,
+                  // One line, at most 280 characters as the agent counts them
+                  // (Unicode scalar values, not grapheme clusters).
+                  inputFormatters: [
+                    FilteringTextInputFormatter.deny(RegExp(r'[\r\n]')),
+                    const TextInputFormatter.withFunction(capRunes),
+                  ],
+                  decoration: const InputDecoration(
+                    border: OutlineInputBorder(),
+                    hintText: 'The verdict and the main push-back…',
+                  ),
+                  onChanged: (_) => setState(() {}),
+                ),
+              ),
+          },
         );
       case _DetailMode.preview:
-        return _markdown(_edit.text);
+        return switch (_version) {
+          _Version.full => _markdown(_edit.text),
+          _Version.concise => _markdown(_editCondensed.text),
+          _Version.oneLine => _oneLineView(_editOneLine.text),
+        };
       case _DetailMode.view:
-        return _markdown(_body ?? '');
+        return switch (_version) {
+          _Version.full => _markdown(_body ?? ''),
+          _Version.concise => _condensed.isEmpty
+              ? const Center(
+                  key: Key('fleet.detail.no_condensed'),
+                  child: Text('No concise version for this draft.'))
+              : _markdown(_condensed),
+          _Version.oneLine => _oneLine.isEmpty
+              ? const Center(
+                  key: Key('fleet.detail.no_one_line'),
+                  child: Text('No one-line version for this draft.'))
+              : _oneLineView(_oneLine),
+        };
     }
   }
+
+  /// A multi-line markdown editor over [controller].
+  Widget _editor(Key key, TextEditingController controller, String hint) =>
+      TextField(
+        key: key,
+        controller: controller,
+        maxLines: null,
+        expands: true,
+        textAlignVertical: TextAlignVertical.top,
+        keyboardType: TextInputType.multiline,
+        style: SeddonColors.of(context)
+            .mono
+            .copyWith(fontSize: SeddonColors.of(context).sp(13)),
+        decoration: InputDecoration(
+          border: const OutlineInputBorder(),
+          alignLabelWithHint: true,
+          hintText: hint,
+        ),
+        // Refresh the dirty/Save state as the operator types.
+        onChanged: (_) => setState(() {}),
+      );
+
+  /// The one-line review, as plain selectable text (it is posted as written).
+  Widget _oneLineView(String line) => Padding(
+        padding: const EdgeInsets.all(16),
+        child: Align(
+          alignment: Alignment.topLeft,
+          child: SelectableText(line,
+              key: const Key('fleet.detail.one_line'),
+              style: Theme.of(context).textTheme.titleMedium),
+        ),
+      );
 
   Widget _markdown(String body) {
     if (body.isEmpty) {

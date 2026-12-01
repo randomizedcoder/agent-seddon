@@ -5,6 +5,7 @@ import 'package:flutter/material.dart';
 
 import '../gen/agent/v1/forge_registry.pb.dart';
 import '../gen/agent/v1/review_fleet.pb.dart';
+import '../post_choice.dart';
 
 /// The longest roster id / user / repo slug the agent accepts
 /// (`agent_core::MAX_SEGMENT_LEN`).
@@ -60,6 +61,7 @@ class SessionDraft {
     this.skill = '',
     this.poll = '',
     this.enabled = false,
+    this.post = '',
   });
 
   final String id;
@@ -69,6 +71,9 @@ class SessionDraft {
   final String skill;
   final String poll;
   final bool enabled;
+
+  /// What Approve posts by default (a [PostChoice] wire value; empty = full).
+  final String post;
 }
 
 /// Turn a [draft] into the row to `Put`, or explain why not.
@@ -155,6 +160,10 @@ class SessionDraft {
     poll = p;
   }
 
+  if (!PostChoice.validWire(draft.post)) {
+    return no('Post: one of ${PostChoice.values.map((c) => c.wire).join(", ")}.');
+  }
+
   final s = (base?.deepCopy() ?? FleetSession())
     ..id = id
     ..forgeId = forgeId
@@ -162,7 +171,8 @@ class SessionDraft {
     ..user = user
     ..skill = skill
     ..pollSecs = Int64(poll)
-    ..enabled = draft.enabled;
+    ..enabled = draft.enabled
+    ..post = draft.post;
   if (forgeId.isNotEmpty) {
     s
       ..backend = ''
@@ -211,6 +221,7 @@ class _FleetSessionDialogState extends State<FleetSessionDialog> {
   late String _forgeId = widget.base?.forgeId ??
       (widget.cards?.where((c) => c.enabled).firstOrNull?.id ?? '');
   late bool _enabled = widget.base?.enabled ?? false;
+  late String _post = PostChoice.fromWire(widget.base?.post ?? '').wire;
   String? _error;
 
   @override
@@ -231,6 +242,7 @@ class _FleetSessionDialogState extends State<FleetSessionDialog> {
         skill: _skill.text,
         poll: _poll.text,
         enabled: _enabled,
+        post: _post,
       ),
       base: widget.base,
       cards: widget.cards,
@@ -348,6 +360,23 @@ class _FleetSessionDialogState extends State<FleetSessionDialog> {
                 decoration: const InputDecoration(
                   labelText: 'Poll interval (seconds)',
                   helperText: 'Blank: the agent default',
+                ),
+              ),
+              const SizedBox(height: 8),
+              DropdownButtonFormField<String>(
+                key: const Key('fleet.session.dialog.post'),
+                initialValue: _post,
+                isExpanded: true,
+                items: [
+                  for (final c in PostChoice.values)
+                    DropdownMenuItem(value: c.wire, child: Text(c.label)),
+                ],
+                onChanged: (v) => setState(() => _post = v ?? PostChoice.full.wire),
+                decoration: const InputDecoration(
+                  labelText: 'Post',
+                  helperText: 'What Post review sends by default; you can change it '
+                      'when you post',
+                  helperMaxLines: 2,
                 ),
               ),
               const SizedBox(height: 8),

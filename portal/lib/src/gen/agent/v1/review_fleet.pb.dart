@@ -1,6 +1,10 @@
 // This is a generated file - do not edit.
 //
 // Generated from agent/v1/review_fleet.proto.
+//
+// Hand-edited for the condensed reviews (fields since FleetSession.pr_authors): the
+// pinned protoc-gen-dart emits a newer API, see
+// docs/design/review-graph/03-condensed-review.md (As-built 2c).
 
 // @dart = 3.3
 
@@ -37,6 +41,9 @@ class FleetSession extends $pb.GeneratedMessage {
     $core.String? forgeId,
     $core.String? transportId,
     FleetIndexStatus? index,
+    $core.Iterable<$core.String>? prAuthors,
+    $core.int? maxPrs,
+    $core.String? post,
   }) {
     final result = create();
     if (id != null) result.id = id;
@@ -57,6 +64,9 @@ class FleetSession extends $pb.GeneratedMessage {
     if (forgeId != null) result.forgeId = forgeId;
     if (transportId != null) result.transportId = transportId;
     if (index != null) result.index = index;
+    if (prAuthors != null) result.prAuthors.addAll(prAuthors);
+    if (maxPrs != null) result.maxPrs = maxPrs;
+    if (post != null) result.post = post;
     return result;
   }
 
@@ -92,6 +102,9 @@ class FleetSession extends $pb.GeneratedMessage {
     ..aOS(15, _omitFieldNames ? '' : 'transportId')
     ..aOM<FleetIndexStatus>(16, _omitFieldNames ? '' : 'index',
         subBuilder: FleetIndexStatus.create)
+    ..pPS(17, _omitFieldNames ? '' : 'prAuthors')
+    ..aI(18, _omitFieldNames ? '' : 'maxPrs', fieldType: $pb.PbFieldType.OU3)
+    ..aOS(19, _omitFieldNames ? '' : 'post')
     ..hasRequiredFields = false;
 
   @$core.Deprecated('See https://github.com/google/protobuf.dart/issues/998.')
@@ -278,6 +291,32 @@ class FleetSession extends $pb.GeneratedMessage {
   void clearIndex() => $_clearField(16);
   @$pb.TagNumber(16)
   FleetIndexStatus ensureIndex() => $_ensure(15);
+
+  /// Forge logins whose PRs the poll reviews (empty ⇒ every author).
+  @$pb.TagNumber(17)
+  $pb.PbList<$core.String> get prAuthors => $_getList(16);
+
+  /// How many PRs one poll reviews at most (0 ⇒ the poll's own cap).
+  @$pb.TagNumber(18)
+  $core.int get maxPrs => $_getIZ(17);
+  @$pb.TagNumber(18)
+  set maxPrs($core.int value) => $_setUnsignedInt32(17, value);
+  @$pb.TagNumber(18)
+  $core.bool hasMaxPrs() => $_has(17);
+  @$pb.TagNumber(18)
+  void clearMaxPrs() => $_clearField(18);
+
+  /// What Approve posts for this row's drafts: "full" (or empty), "condensed", "one_line"
+  /// or "both" (the condensed bullets, then the full review collapsed). Anything else is
+  /// rejected.
+  @$pb.TagNumber(19)
+  $core.String get post => $_getSZ(18);
+  @$pb.TagNumber(19)
+  set post($core.String value) => $_setString(18, value);
+  @$pb.TagNumber(19)
+  $core.bool hasPost() => $_has(18);
+  @$pb.TagNumber(19)
+  void clearPost() => $_clearField(19);
 }
 
 /// A fleet row's repo index status (review-graph 5a). Mirrors
@@ -962,9 +1001,11 @@ class ReviewNowReply extends $pb.GeneratedMessage {
 class ApproveRequest extends $pb.GeneratedMessage {
   factory ApproveRequest({
     $core.String? reviewId,
+    $core.String? post,
   }) {
     final result = create();
     if (reviewId != null) result.reviewId = reviewId;
+    if (post != null) result.post = post;
     return result;
   }
 
@@ -982,6 +1023,7 @@ class ApproveRequest extends $pb.GeneratedMessage {
       package: const $pb.PackageName(_omitMessageNames ? '' : 'agent.v1'),
       createEmptyInstance: create)
     ..aOS(1, _omitFieldNames ? '' : 'reviewId')
+    ..aOS(2, _omitFieldNames ? '' : 'post')
     ..hasRequiredFields = false;
 
   @$core.Deprecated('See https://github.com/google/protobuf.dart/issues/998.')
@@ -1011,6 +1053,17 @@ class ApproveRequest extends $pb.GeneratedMessage {
   $core.bool hasReviewId() => $_has(0);
   @$pb.TagNumber(1)
   void clearReviewId() => $_clearField(1);
+
+  /// Overrides the row's `post` for this approval: "full", "condensed", "one_line" or
+  /// "both". Empty keeps the row's choice; anything else is INVALID_ARGUMENT.
+  @$pb.TagNumber(2)
+  $core.String get post => $_getSZ(1);
+  @$pb.TagNumber(2)
+  set post($core.String value) => $_setString(1, value);
+  @$pb.TagNumber(2)
+  $core.bool hasPost() => $_has(1);
+  @$pb.TagNumber(2)
+  void clearPost() => $_clearField(2);
 }
 
 /// The outcome of an Approve. `status` is one of:
@@ -1107,6 +1160,8 @@ class ReviewSummary extends $pb.GeneratedMessage {
     $core.String? approvedBy,
     $fixnum.Int64? prCreatedAtMs,
     $fixnum.Int64? reviewedAtMs,
+    $core.String? oneLine,
+    $core.bool? hasCondensed,
   }) {
     final result = create();
     if (reviewId != null) result.reviewId = reviewId;
@@ -1124,6 +1179,8 @@ class ReviewSummary extends $pb.GeneratedMessage {
     if (approvedBy != null) result.approvedBy = approvedBy;
     if (prCreatedAtMs != null) result.prCreatedAtMs = prCreatedAtMs;
     if (reviewedAtMs != null) result.reviewedAtMs = reviewedAtMs;
+    if (oneLine != null) result.oneLine = oneLine;
+    if (hasCondensed != null) result.hasCondensed = hasCondensed;
     return result;
   }
 
@@ -1162,6 +1219,8 @@ class ReviewSummary extends $pb.GeneratedMessage {
     ..a<$fixnum.Int64>(
         15, _omitFieldNames ? '' : 'reviewedAtMs', $pb.PbFieldType.OU6,
         defaultOrMaker: $fixnum.Int64.ZERO)
+    ..aOS(16, _omitFieldNames ? '' : 'oneLine')
+    ..aOB(17, _omitFieldNames ? '' : 'hasCondensed')
     ..hasRequiredFields = false;
 
   @$core.Deprecated('See https://github.com/google/protobuf.dart/issues/998.')
@@ -1320,6 +1379,27 @@ class ReviewSummary extends $pb.GeneratedMessage {
   $core.bool hasReviewedAtMs() => $_has(14);
   @$pb.TagNumber(15)
   void clearReviewedAtMs() => $_clearField(15);
+
+  /// The one-line review (at most 280 characters): the verdict and the main push-back.
+  /// Empty when the draft has none.
+  @$pb.TagNumber(16)
+  $core.String get oneLine => $_getSZ(15);
+  @$pb.TagNumber(16)
+  set oneLine($core.String value) => $_setString(15, value);
+  @$pb.TagNumber(16)
+  $core.bool hasOneLine() => $_has(15);
+  @$pb.TagNumber(16)
+  void clearOneLine() => $_clearField(16);
+
+  /// Whether the draft has a condensed review. The text itself comes from GetReview.
+  @$pb.TagNumber(17)
+  $core.bool get hasCondensed => $_getBF(16);
+  @$pb.TagNumber(17)
+  set hasCondensed($core.bool value) => $_setBool(16, value);
+  @$pb.TagNumber(17)
+  $core.bool hasHasCondensed() => $_has(16);
+  @$pb.TagNumber(17)
+  void clearHasCondensed() => $_clearField(17);
 }
 
 /// List persisted review drafts (review-fleet C14). All filters are optional AND-ed
@@ -1535,11 +1615,17 @@ class GetReviewReply extends $pb.GeneratedMessage {
     ReviewSummary? meta,
     $core.String? body,
     $core.bool? truncated,
+    $core.String? condensedBody,
+    $core.bool? condensedStale,
+    $core.String? bodySha256,
   }) {
     final result = create();
     if (meta != null) result.meta = meta;
     if (body != null) result.body = body;
     if (truncated != null) result.truncated = truncated;
+    if (condensedBody != null) result.condensedBody = condensedBody;
+    if (condensedStale != null) result.condensedStale = condensedStale;
+    if (bodySha256 != null) result.bodySha256 = bodySha256;
     return result;
   }
 
@@ -1560,6 +1646,9 @@ class GetReviewReply extends $pb.GeneratedMessage {
         subBuilder: ReviewSummary.create)
     ..aOS(2, _omitFieldNames ? '' : 'body')
     ..aOB(3, _omitFieldNames ? '' : 'truncated')
+    ..aOS(4, _omitFieldNames ? '' : 'condensedBody')
+    ..aOB(5, _omitFieldNames ? '' : 'condensedStale')
+    ..aOS(6, _omitFieldNames ? '' : 'bodySha256')
     ..hasRequiredFields = false;
 
   @$core.Deprecated('See https://github.com/google/protobuf.dart/issues/998.')
@@ -1609,6 +1698,37 @@ class GetReviewReply extends $pb.GeneratedMessage {
   $core.bool hasTruncated() => $_has(2);
   @$pb.TagNumber(3)
   void clearTruncated() => $_clearField(3);
+
+  /// The condensed review: up to nine `- …` bullet lines, at most 4 KiB. Empty when the
+  /// draft has none.
+  @$pb.TagNumber(4)
+  $core.String get condensedBody => $_getSZ(3);
+  @$pb.TagNumber(4)
+  set condensedBody($core.String value) => $_setString(3, value);
+  @$pb.TagNumber(4)
+  $core.bool hasCondensedBody() => $_has(3);
+  @$pb.TagNumber(4)
+  void clearCondensedBody() => $_clearField(4);
+
+  /// The full body was edited after the condensed review was made, so it may not match.
+  @$pb.TagNumber(5)
+  $core.bool get condensedStale => $_getBF(4);
+  @$pb.TagNumber(5)
+  set condensedStale($core.bool value) => $_setBool(4, value);
+  @$pb.TagNumber(5)
+  $core.bool hasCondensedStale() => $_has(4);
+  @$pb.TagNumber(5)
+  void clearCondensedStale() => $_clearField(5);
+
+  /// SHA-256 (lowercase hex) of `body`. Send it back as `expected_body_sha256` when saving.
+  @$pb.TagNumber(6)
+  $core.String get bodySha256 => $_getSZ(5);
+  @$pb.TagNumber(6)
+  set bodySha256($core.String value) => $_setString(5, value);
+  @$pb.TagNumber(6)
+  $core.bool hasBodySha256() => $_has(5);
+  @$pb.TagNumber(6)
+  void clearBodySha256() => $_clearField(6);
 }
 
 /// Rewrite a draft's markdown body in place (review-fleet C14, the portal's GitHub-style edit).
@@ -1621,10 +1741,16 @@ class UpdateReviewRequest extends $pb.GeneratedMessage {
   factory UpdateReviewRequest({
     $core.String? reviewId,
     $core.String? body,
+    $core.String? condensedBody,
+    $core.String? expectedBodySha256,
+    $core.String? oneLine,
   }) {
     final result = create();
     if (reviewId != null) result.reviewId = reviewId;
     if (body != null) result.body = body;
+    if (condensedBody != null) result.condensedBody = condensedBody;
+    if (expectedBodySha256 != null) result.expectedBodySha256 = expectedBodySha256;
+    if (oneLine != null) result.oneLine = oneLine;
     return result;
   }
 
@@ -1643,6 +1769,9 @@ class UpdateReviewRequest extends $pb.GeneratedMessage {
       createEmptyInstance: create)
     ..aOS(1, _omitFieldNames ? '' : 'reviewId')
     ..aOS(2, _omitFieldNames ? '' : 'body')
+    ..aOS(3, _omitFieldNames ? '' : 'condensedBody')
+    ..aOS(4, _omitFieldNames ? '' : 'expectedBodySha256')
+    ..aOS(5, _omitFieldNames ? '' : 'oneLine')
     ..hasRequiredFields = false;
 
   @$core.Deprecated('See https://github.com/google/protobuf.dart/issues/998.')
@@ -1681,18 +1810,52 @@ class UpdateReviewRequest extends $pb.GeneratedMessage {
   $core.bool hasBody() => $_has(1);
   @$pb.TagNumber(2)
   void clearBody() => $_clearField(2);
+
+  /// Absent leaves the condensed review alone; "" clears it.
+  @$pb.TagNumber(3)
+  $core.String get condensedBody => $_getSZ(2);
+  @$pb.TagNumber(3)
+  set condensedBody($core.String value) => $_setString(2, value);
+  @$pb.TagNumber(3)
+  $core.bool hasCondensedBody() => $_has(2);
+  @$pb.TagNumber(3)
+  void clearCondensedBody() => $_clearField(3);
+
+  /// `GetReviewReply.body_sha256` of the body the edit started from. A mismatch is
+  /// `status = "conflict"` and nothing is written; empty skips the check.
+  @$pb.TagNumber(4)
+  $core.String get expectedBodySha256 => $_getSZ(3);
+  @$pb.TagNumber(4)
+  set expectedBodySha256($core.String value) => $_setString(3, value);
+  @$pb.TagNumber(4)
+  $core.bool hasExpectedBodySha256() => $_has(3);
+  @$pb.TagNumber(4)
+  void clearExpectedBodySha256() => $_clearField(4);
+
+  /// Absent leaves the one-line review alone; "" clears it. One line, at most 280 characters.
+  @$pb.TagNumber(5)
+  $core.String get oneLine => $_getSZ(4);
+  @$pb.TagNumber(5)
+  set oneLine($core.String value) => $_setString(4, value);
+  @$pb.TagNumber(5)
+  $core.bool hasOneLine() => $_has(4);
+  @$pb.TagNumber(5)
+  void clearOneLine() => $_clearField(5);
 }
 
 /// The outcome of an UpdateReview. `status` is one of:
 ///   "updated"   — the body was rewritten.
 ///   "not_found" — no persisted draft for this `review_id`.
 ///   "locked"    — the draft is `posted`/`approved`/`skipped` and cannot be edited.
+///   "conflict"  — the body changed since `expected_body_sha256` was read; nothing written.
 class UpdateReviewReply extends $pb.GeneratedMessage {
   factory UpdateReviewReply({
     $core.String? status,
+    $core.bool? condensedStale,
   }) {
     final result = create();
     if (status != null) result.status = status;
+    if (condensedStale != null) result.condensedStale = condensedStale;
     return result;
   }
 
@@ -1710,6 +1873,7 @@ class UpdateReviewReply extends $pb.GeneratedMessage {
       package: const $pb.PackageName(_omitMessageNames ? '' : 'agent.v1'),
       createEmptyInstance: create)
     ..aOS(1, _omitFieldNames ? '' : 'status')
+    ..aOB(2, _omitFieldNames ? '' : 'condensedStale')
     ..hasRequiredFields = false;
 
   @$core.Deprecated('See https://github.com/google/protobuf.dart/issues/998.')
@@ -1739,6 +1903,16 @@ class UpdateReviewReply extends $pb.GeneratedMessage {
   $core.bool hasStatus() => $_has(0);
   @$pb.TagNumber(1)
   void clearStatus() => $_clearField(1);
+
+  /// The draft's condensed-stale flag after the save.
+  @$pb.TagNumber(2)
+  $core.bool get condensedStale => $_getBF(1);
+  @$pb.TagNumber(2)
+  set condensedStale($core.bool value) => $_setBool(1, value);
+  @$pb.TagNumber(2)
+  $core.bool hasCondensedStale() => $_has(1);
+  @$pb.TagNumber(2)
+  void clearCondensedStale() => $_clearField(2);
 }
 
 /// Skip a review draft: it is never posted, and leaves the default review list. Shares
