@@ -214,6 +214,7 @@ impl GrpcFleet {
                     record,
                     body: resp.body,
                     truncated: resp.truncated,
+                    condensed_stale: resp.condensed_stale,
                 }))
             }
             // An absent draft is a total outcome, not a transport fault.
@@ -229,15 +230,38 @@ impl GrpcFleet {
     /// editor wired; a process without it answers `UNIMPLEMENTED` (an `Err`). An over-cap body
     /// or unwritable file is a genuine fault (`Err`). Editing never posts.
     pub async fn update_review(&self, review_id: &str, body: &str) -> Result<UpdateOutcome> {
+        self.update_review_with(
+            review_id,
+            &agent_core::DraftEdit {
+                body: body.to_string(),
+                ..Default::default()
+            },
+        )
+        .await
+    }
+
+    /// Save a full edit: the body, and the short versions when set. A body that changed
+    /// since `expected_body_sha256` was read is [`UpdateOutcome::Conflict`].
+    pub async fn update_review_with(
+        &self,
+        review_id: &str,
+        edit: &agent_core::DraftEdit,
+    ) -> Result<UpdateOutcome> {
         let req = pb::UpdateReviewRequest {
             review_id: review_id.to_string(),
-            body: body.to_string(),
+            body: edit.body.clone(),
+            condensed_body: edit.condensed.clone(),
+            expected_body_sha256: edit.expected_body_sha256.clone(),
+            one_line: edit.one_line.clone(),
         };
         let resp = unary!(self, update_review, req)
             .map_err(status_to_err)?
             .into_inner();
         match resp.status.as_str() {
-            "updated" => Ok(UpdateOutcome::Updated),
+            "updated" => Ok(UpdateOutcome::Updated {
+                condensed_stale: resp.condensed_stale,
+            }),
+            "conflict" => Ok(UpdateOutcome::Conflict),
             "not_found" => Ok(UpdateOutcome::NotFound),
             "locked" => Ok(UpdateOutcome::Locked {
                 status: String::new(),

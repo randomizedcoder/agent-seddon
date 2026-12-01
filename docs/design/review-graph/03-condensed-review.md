@@ -321,3 +321,37 @@ What Approve posts. Departures from [Posting](#posting):
   `expected_body_sha256`, `condensed_stale`) and the portal (2c). Supersede still builds its row
   inline (it clones a by-id record, so it never sees the marker).
 
+## As-built 2b-ii
+
+Editing the short versions. Departures from [Editing](#editing) and the storage plan:
+
+- **A sidecar, not a ClickHouse column.** The history is eventually consistent, so a save read
+  straight back could show the old text. Edited short versions and `condensed_stale` go to
+  `<draft>.md.short.json` next to the `.md` (confined, capped at 32 KiB, malformed or symlinked
+  out of the root is ignored; written to a temp file and renamed). `GetReview` and Approve lay
+  it over the record, so the posted text is the edited one, and the posted row records it.
+  The editor writes **no** history row: it would carry `status` from a read that may predate a
+  post or skip still in the flush window and land newer, reverting the status. So until a
+  draft is posted, the list's `one_line` / `has_condensed` show the generated versions.
+  `condensed_stale` lives only in the sidecar.
+- **Wire.** `UpdateReviewRequest`: `optional string condensed_body = 3`,
+  `string expected_body_sha256 = 4`, `optional string one_line = 5` (absent leaves a field
+  alone, `""` clears it). `UpdateReviewReply.condensed_stale = 2`, status `"conflict"`.
+  `GetReviewReply.condensed_stale = 5`, `body_sha256 = 6` (SHA-256 of the body as returned,
+  so a truncated read can only conflict, never overwrite).
+- **Domain.** `FleetDraftEditor::update(review_id, &DraftEdit)` replaces `update_body`;
+  `UpdateOutcome::Updated { condensed_stale }` and `Conflict`. `DraftEdit::validate` caps an
+  edited condensed review at 8 KiB and the one line at 280 characters on one line; the server
+  answers `INVALID_ARGUMENT` before any lookup. User edits are not re-cleaned (the author
+  chose the text); posting still escapes the `<details>` wrapper.
+- **One save at a time.** The editor holds a per-process lock across the hash check and the
+  writes (one fleet process serves edits), instead of the post lease. The sidecar is written
+  before the body, so a failed body write leaves the body and its hash unchanged and the same
+  save can be retried. A sidecar is held to the edit contract on read too (a value over the
+  caps, or a multi-line one line, and it is ignored). Editing the condensed review to exactly the
+  list marker `…` is refused.
+- **The stale rule.** Editing the condensed review clears the flag; changing the body sets it
+  when there is a condensed review; anything else keeps it. Editing only the one line leaves it.
+- **Carried to 2c** (from #740's review): regenerate the `review_fleet` Dart stubs, and switch the
+  portal's editor from `update_review` (empty hash, last-writer-wins) to sending
+  `expected_body_sha256` and handling `conflict`.

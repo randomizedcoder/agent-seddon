@@ -8183,6 +8183,14 @@
         "condensedBody": {
           "type": "string",
           "description": "The condensed review: up to nine `- …` bullet lines, at most 4 KiB. Empty when the\ndraft has none."
+        },
+        "condensedStale": {
+          "type": "boolean",
+          "description": "The full body was edited after the condensed review was made, so it may not match."
+        },
+        "bodySha256": {
+          "type": "string",
+          "description": "SHA-256 (lowercase hex) of `body`. Send it back as `expected_body_sha256` when saving."
         }
       }
     },
@@ -10440,7 +10448,20 @@
       "type": "object",
       "properties": {
         "body": {
-          "type": "string"
+          "type": "string",
+          "description": "Always sent: the whole body. Resend the current one to edit only a short version."
+        },
+        "condensedBody": {
+          "type": "string",
+          "description": "Absent leaves the condensed review alone; \"\" clears it."
+        },
+        "expectedBodySha256": {
+          "type": "string",
+          "description": "`GetReviewReply.body_sha256` of the body the edit started from. A mismatch is\n`status = \"conflict\"` and nothing is written; empty skips the check."
+        },
+        "oneLine": {
+          "type": "string",
+          "description": "Absent leaves the one-line review alone; \"\" clears it. One line, at most 280 characters."
         }
       },
       "description": "Rewrite a draft's markdown body in place (review-fleet C14, the portal's GitHub-style edit).\n`review_id` is untrusted wire input, looked up as a bound query arg; the new `body` is written\nto the draft's own server-minted `draft_path` (confined under the fleet root, size-capped) —\nnever a wire-supplied path. Only an un-posted draft is editable: a draft whose status is\n`posted`, `approved` or `skipped` is locked (an edit would diverge from what was posted,\nor reopen a draft that was set aside)."
@@ -12427,9 +12448,13 @@
       "properties": {
         "status": {
           "type": "string"
+        },
+        "condensedStale": {
+          "type": "boolean",
+          "description": "The draft's condensed-stale flag after the save."
         }
       },
-      "description": "The outcome of an UpdateReview. `status` is one of:\n  \"updated\"   — the body was rewritten.\n  \"not_found\" — no persisted draft for this `review_id`.\n  \"locked\"    — the draft is `posted`/`approved`/`skipped` and cannot be edited."
+      "description": "The outcome of an UpdateReview. `status` is one of:\n  \"updated\"   — the body was rewritten.\n  \"not_found\" — no persisted draft for this `review_id`.\n  \"locked\"    — the draft is `posted`/`approved`/`skipped` and cannot be edited.\n  \"conflict\"  — the body changed since `expected_body_sha256` was read; nothing written."
     },
     "agent.v1.Upstream": {
       "type": "object",
