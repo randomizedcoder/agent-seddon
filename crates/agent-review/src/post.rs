@@ -54,6 +54,7 @@ pub fn post_body(version: PostVersion, full: &str, condensed: &str, one_line: &s
             Some("one_line_empty"),
         ),
         PostVersion::OneLine => body(full.to_string(), PostVersion::Full, Some("one_line_empty")),
+        // Must stay before the Condensed and Both arms: it is their fallback.
         _ if condensed.is_empty() => {
             body(full.to_string(), PostVersion::Full, Some("condensed_empty"))
         }
@@ -64,7 +65,10 @@ pub fn post_body(version: PostVersion, full: &str, condensed: &str, one_line: &s
 
 /// The bullets, then the full review collapsed, within [`FORGE_COMMENT_MAX_CHARS`].
 fn both(condensed: &str, full: &str) -> String {
-    let head = format!("{}\n\n{DETAILS_OPEN}", escape_wrappers(condensed));
+    // The bullets get at most half the comment (clamped bullets are ~2 KB); the rest is the
+    // full review's.
+    let condensed = fit(&escape_wrappers(condensed), FORGE_COMMENT_MAX_CHARS / 2);
+    let head = format!("{condensed}\n\n{DETAILS_OPEN}");
     let budget = FORGE_COMMENT_MAX_CHARS
         .saturating_sub(head.chars().count())
         .saturating_sub(DETAILS_CLOSE.chars().count());
@@ -95,8 +99,12 @@ fn fit(text: &str, budget: usize) -> String {
         out.push_str(TRUNCATED);
         // A fence longer than the room left for it: cut that much more and retry.
         let over = out.chars().count().saturating_sub(budget);
-        if over == 0 || keep == 0 {
+        if over == 0 {
             return out;
+        }
+        // Not even the truncation line fits.
+        if keep == 0 {
+            return String::new();
         }
         keep = keep.saturating_sub(over);
     }
@@ -247,6 +255,14 @@ mod tests {
         Some("condensed_empty"),
         "# Review"
     )]
+    #[case::corner_both_empty_full_keeps_an_empty_details(
+        PostVersion::Both,
+        BULLETS,
+        "",
+        PostVersion::Both,
+        None,
+        "- No blocking"
+    )]
     #[case::adversarial_one_line_opens_details(
         PostVersion::OneLine,
         "",
@@ -345,6 +361,34 @@ mod tests {
         assert!(got.ends_with("\n\n</details>\n"), "{got}");
         assert!(!got.contains("<!--"), "{got}");
         assert!(!got.contains("<details><summary>gotcha"), "{got}");
+    }
+
+    /// desc: `post_body` is public, so it holds the limit for any input, not just clamped
+    /// bullets: huge bullets are cut too, and a tiny budget yields no truncation line.
+    /// expect: the comment is within the limit and the wrapper closes once.
+    #[rstest]
+    #[case::adversarial_huge_condensed(70_000, 70_000)]
+    #[case::boundary_condensed_at_the_limit(FORGE_COMMENT_MAX_CHARS, 10)]
+    #[case::corner_both_huge(200_000, 200_000)]
+    fn both_limit_holds_for_any_input(#[case] condensed_len: usize, #[case] full_len: usize) {
+        let condensed = format!("- {}", "c".repeat(condensed_len));
+        let full = "f".repeat(full_len);
+        let got = post_body(PostVersion::Both, &full, &condensed, "").text;
+        assert!(
+            got.chars().count() <= FORGE_COMMENT_MAX_CHARS,
+            "{}",
+            got.chars().count()
+        );
+        assert!(got.ends_with("</details>\n"));
+        assert_eq!(got.matches("</details>").count(), 1);
+    }
+
+    /// desc: `fit` with a budget below the truncation line. expect: empty, never over.
+    #[rstest]
+    #[case::boundary_zero(0)]
+    #[case::boundary_below_marker(10)]
+    fn fit_tiny_budget_is_empty(#[case] budget: usize) {
+        assert_eq!(fit(&"x".repeat(1000), budget), "");
     }
 
     /// desc: an unclosed fence is closed with its own character and length.

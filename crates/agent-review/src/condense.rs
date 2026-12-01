@@ -167,9 +167,10 @@ fn condense_prompt(p: CondenseParams) -> String {
 /// The completion request for one condense call over the review `narrative`. It carries
 /// `RouteRole::Summarize`, so a task router can send it to the strong tier.
 pub fn condense_request(narrative: &str, p: CondenseParams) -> CompletionRequest {
-    let narrative = &narrative[..narrative.floor_char_boundary(MAX_NARRATIVE_BYTES)];
     // The model never sees a secret the review quoted (the draft itself is redacted too).
-    let narrative = crate::redact(narrative);
+    // Redact before the cut: a token the cut split would no longer match.
+    let redacted = crate::redact(narrative);
+    let narrative = &redacted[..redacted.floor_char_boundary(MAX_NARRATIVE_BYTES)];
     CompletionRequest {
         messages: vec![
             Message::system(condense_prompt(p)),
@@ -702,6 +703,8 @@ mod tests {
         }
         .markdown();
         assert!(md.len() <= CONDENSED_MAX_BYTES, "{} bytes", md.len());
+        // Never the history list's presence marker, which `record_draft` refuses.
+        assert!(md.starts_with("- ") && md != agent_core::CONDENSED_LIST_MARKER);
         if want.is_empty() {
             assert!(md.ends_with(MORE_MARKER), "the cut is marked");
             for line in md.lines().filter(|l| *l != "- …") {
@@ -731,5 +734,20 @@ mod tests {
             user.len()
         );
         assert_eq!(user.contains(narrative), whole);
+    }
+
+    /// desc: a token the 64 KiB cut would split. expect: no part of it reaches the model.
+    #[rstest]
+    #[case::adversarial_token_straddles_the_cut(MAX_NARRATIVE_BYTES - 10)]
+    #[case::boundary_token_ends_at_the_cut(MAX_NARRATIVE_BYTES - 36)]
+    #[case::corner_token_after_the_cut(MAX_NARRATIVE_BYTES + 10)]
+    fn condense_request_redacts_before_the_cut(#[case] pad: usize) {
+        let narrative = format!(
+            "{}ghp_abcdefghijklmnopqrstuvwxyz0123456789",
+            "r".repeat(pad)
+        );
+        let req = condense_request(&narrative, CondenseParams::default());
+        let user = req.messages[1].content_text();
+        assert!(!user.contains("ghp_"), "a token prefix reached the model");
     }
 }
