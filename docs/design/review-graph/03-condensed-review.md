@@ -381,4 +381,8 @@ The portal's Fleet tab ([`fleet_page.dart`](../../../portal/lib/src/pages/fleet_
   `review_fleet.pbjson.dart` is regenerated (only new fields differ). They also gain the
   missing `FleetSession.pr_authors`/`max_prs`.
 - The choice helpers are in [`post_choice.dart`](../../../portal/lib/src/post_choice.dart).
+- **Fresh short versions (#741 review).** The list comes from the history, which an edit doesn't
+  update until the draft is posted, so the page keeps the short versions each detail read found
+  and the Approve dialog and the list row use those: a one line just written can be posted.
+  The one-line editor caps at 280 Unicode scalar values (the agent's unit), not graphemes.
 

@@ -1,6 +1,10 @@
 // This is a generated file - do not edit.
 //
 // Generated from agent/v1/review_fleet.proto.
+//
+// Hand-edited for the condensed reviews (fields since FleetSession.pr_authors): the
+// pinned protoc-gen-dart emits a newer API, see
+// docs/design/review-graph/03-condensed-review.md (As-built 2c).
 
 // @dart = 3.3
 

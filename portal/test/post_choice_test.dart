@@ -1,4 +1,5 @@
 import 'package:agent_portal/src/post_choice.dart';
+import 'package:flutter/services.dart' show TextEditingValue;
 import 'package:flutter_test/flutter_test.dart';
 
 /// The Approve "what to post" choice (review-graph 2c): the wire spellings, what a
@@ -52,6 +53,23 @@ void main() {
         expect(
             initialPostChoice(row, hasCondensed: hasCondensed, oneLine: oneLine),
             want);
+      });
+    }
+  });
+
+  group('capRunes', () {
+    TextEditingValue v(String t) => TextEditingValue(text: t);
+    for (final (name, input, want) in [
+      ('positive_short_kept', 'LGTM.', 'LGTM.'),
+      ('boundary_280_kept', 'x' * 280, 'x' * 280),
+      ('boundary_281_cut', 'x' * 281, 'x' * 280),
+      // e + a combining accent is one grapheme but two scalar values: the agent
+      // counts 400 here, so the field must too.
+      ('adversarial_combining_counted_as_scalars', 'e\u0301' * 200, 'e\u0301' * 140),
+      ('corner_astral_not_split', '\u{1F600}' * 300, '\u{1F600}' * 280),
+    ]) {
+      test(name, () {
+        expect(capRunes(v(''), v(input)).text, want);
       });
     }
   });

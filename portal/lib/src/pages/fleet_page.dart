@@ -1,6 +1,7 @@
 import 'package:fixnum/fixnum.dart';
 import 'package:flutter/material.dart';
-import 'package:flutter/services.dart' show FilteringTextInputFormatter;
+import 'package:flutter/services.dart'
+    show FilteringTextInputFormatter, TextInputFormatter;
 import 'package:flutter_markdown/flutter_markdown.dart';
 import 'package:grpc/grpc.dart' show GrpcError;
 
@@ -130,6 +131,15 @@ class _FleetPageState extends State<FleetPage> {
   List<ForgeCard>? _cards;
   String? _cardsError;
   ReviewSummary? _selected;
+  // The short versions a draft's detail pane last read (GetReview), by review id.
+  // The list comes from the history, which an edit doesn't update until the draft
+  // is posted, so Approve and the list row prefer these.
+  final Map<String, ({bool hasCondensed, String oneLine})> _shortSeen = {};
+
+  /// A draft's short versions: what its detail pane last read, else the list's.
+  ({bool hasCondensed, String oneLine}) _short(ReviewSummary r) =>
+      _shortSeen[r.reviewId] ??
+      (hasCondensed: r.hasCondensed, oneLine: r.oneLine);
   bool _loading = true;
   String? _error;
   bool _showSessions = false;
@@ -454,10 +464,13 @@ class _FleetPageState extends State<FleetPage> {
 
   Future<void> _approve(ReviewSummary r) async {
     // What to post: the row's choice, when the draft has that version.
+    // A draft names its repo, not its roster row; with two rows on one repo the
+    // first listed sets the default (the operator can still pick).
     final rowPost =
         _sessions.where((s) => s.repo == r.repo).firstOrNull?.post ?? '';
+    final short = _short(r);
     var choice = initialPostChoice(rowPost,
-        hasCondensed: r.hasCondensed, oneLine: r.oneLine);
+        hasCondensed: short.hasCondensed, oneLine: short.oneLine);
     final ok = await showDialog<bool>(
       context: context,
       builder: (ctx) => StatefulBuilder(
@@ -492,10 +505,11 @@ class _FleetPageState extends State<FleetPage> {
                           // The agent would fall back, so don't offer a version
                           // the draft hasn't got.
                           enabled: postChoiceAvailable(c,
-                              hasCondensed: r.hasCondensed, oneLine: r.oneLine),
+                              hasCondensed: short.hasCondensed,
+                              oneLine: short.oneLine),
                           subtitle: postChoiceAvailable(c,
-                                  hasCondensed: r.hasCondensed,
-                                  oneLine: r.oneLine)
+                                  hasCondensed: short.hasCondensed,
+                                  oneLine: short.oneLine)
                               ? null
                               : const Text('This draft has none'),
                         ),
@@ -796,6 +810,9 @@ class _FleetPageState extends State<FleetPage> {
                   readOnly: _view == _View.history,
                   onApprove: () => _approve(_selected!),
                   onSkip: () => _skip(_selected!),
+                  onShortVersions: (id, hasCondensed, oneLine) => setState(() =>
+                      _shortSeen[id] =
+                          (hasCondensed: hasCondensed, oneLine: oneLine)),
                 ),
         ),
       ],
@@ -854,9 +871,9 @@ class _FleetPageState extends State<FleetPage> {
                             overflow: TextOverflow.ellipsis,
                           ),
                           // The one-line review, when the draft has one.
-                          if (r.oneLine.isNotEmpty)
+                          if (_short(r).oneLine.trim().isNotEmpty)
                             Text(
-                              r.oneLine,
+                              _short(r).oneLine,
                               key: Key('fleet.review.one_line.${r.reviewId}'),
                               maxLines: 1,
                               overflow: TextOverflow.ellipsis,
@@ -1011,7 +1028,13 @@ class _DraftDetail extends StatefulWidget {
     this.readOnly = false,
     required this.onApprove,
     required this.onSkip,
+    required this.onShortVersions,
   });
+
+  /// Reports the short versions each read of the draft found, so Approve offers
+  /// what was just saved.
+  final void Function(String reviewId, bool hasCondensed, String oneLine)
+      onShortVersions;
 
   @override
   State<_DraftDetail> createState() => _DraftDetailState();
@@ -1097,6 +1120,8 @@ class _DraftDetailState extends State<_DraftDetail> {
         _truncated = reply.truncated;
         _loading = false;
       });
+      widget.onShortVersions(widget.summary.reviewId,
+          reply.condensedBody.trim().isNotEmpty, reply.meta.oneLine);
     } catch (e) {
       if (!mounted) return;
       // A draft with no readable body here (e.g. one minted under a different
@@ -1383,10 +1408,11 @@ class _DraftDetailState extends State<_DraftDetail> {
                 child: TextField(
                   key: const Key('fleet.detail.editor.one_line'),
                   controller: _editOneLine,
-                  maxLength: maxOneLineChars,
-                  // One line: the agent refuses a line break.
+                  // One line, at most 280 characters as the agent counts them
+                  // (Unicode scalar values, not grapheme clusters).
                   inputFormatters: [
                     FilteringTextInputFormatter.deny(RegExp(r'[\r\n]')),
+                    const TextInputFormatter.withFunction(capRunes),
                   ],
                   decoration: const InputDecoration(
                     border: OutlineInputBorder(),

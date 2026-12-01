@@ -1911,6 +1911,34 @@ void main() {
           expect(req.post, 'one_line');
           await robot.settle();
 
+        case 'positive_saved_one_line_postable':
+          // The list (history) still has no one line; the saved edit lives in the
+          // detail's read until the draft is posted.
+          fake.listReviewsResponse = reviews([summary(id: 'r1')]);
+          fake.getReviewResponse = withShort('# Body', condensed: '', oneLine: '');
+          fake.updateReviewResponse = UpdateReviewReply()..status = 'updated';
+          fake.approveResponse = ApproveReply()..status = 'posted';
+          await robot.load();
+          await robot.selectReview('r1');
+          await robot.selectVersion('One line');
+          await robot.selectMode('Edit');
+          await robot.editOneLine('Written just now.');
+          fake.getReviewResponse =
+              withShort('# Body', condensed: '', oneLine: 'Written just now.');
+          final gets = robot.log.countOf(getRpc);
+          await robot.save();
+          await robot.pumpUntil(() => robot.log.countOf(getRpc) > gets,
+              reason: 'the detail re-reads after the save');
+          await robot.settle();
+          expect(robot.exists('fleet.review.one_line.r1'), isTrue);
+          await robot.openApprove();
+          expect(robot.postChoiceEnabled('one_line'), isTrue);
+          await robot.pickPost('one_line');
+          await robot.confirmApprove();
+          final req = robot.log.last(approveRpc)!.request as ApproveRequest;
+          expect(req.post, 'one_line');
+          await robot.settle();
+
         case 'negative_missing_versions_disabled':
           // The row wants the concise version, but this draft has none.
           fake.listReviewsResponse = reviews([summary(id: 'r1')]);

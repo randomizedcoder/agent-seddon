@@ -1060,4 +1060,11 @@ const fleetSpec = PageSpec('fleet', [
     description: 'editing a row\'s Post sends it on Put, others kept',
     expectedRpc: 'agent.v1.ReviewFleetService/Put',
   ),
+  SpecRow(
+    elementId: 'fleet.approve.post',
+    caseClass: CaseClass.positive,
+    name: 'saved_one_line_postable',
+    description: 'a one line written and saved in the detail can be picked in Approve, and shows in the list',
+    expectedRpc: 'agent.v1.ReviewFleetService/Approve',
+  ),
 ]);

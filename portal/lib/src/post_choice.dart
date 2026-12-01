@@ -1,5 +1,20 @@
+import 'package:flutter/services.dart' show TextEditingValue, TextSelection;
+
 /// Most characters a one-line review may hold (`agent_core::MAX_EDIT_ONE_LINE_CHARS`).
 const maxOneLineChars = 280;
+
+/// [next] cut to [maxOneLineChars] Unicode scalar values, the agent's unit (a
+/// grapheme-cluster count would let combining sequences through, to be refused on
+/// save); [prev] is unused. A text input formatter body.
+TextEditingValue capRunes(TextEditingValue prev, TextEditingValue next) {
+  final runes = next.text.runes;
+  if (runes.length <= maxOneLineChars) return next;
+  final text = String.fromCharCodes(runes.take(maxOneLineChars));
+  return TextEditingValue(
+    text: text,
+    selection: TextSelection.collapsed(offset: text.length),
+  );
+}
 
 /// What Approve posts for a review draft (review-graph 2c): the full review, the
 /// condensed bullets, the one line, or the bullets with the full review collapsed
