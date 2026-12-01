@@ -754,7 +754,10 @@ mod tests {
         );
         // A list reads a presence marker, never the up-to-4 KiB condensed text.
         assert!(
-            sql.contains("if(condensed = '', '', '…') AS condensed, one_line"),
+            sql.contains(&format!(
+                "if(condensed = '', '', '{}') AS condensed, one_line",
+                agent_core::CONDENSED_LIST_MARKER
+            )),
             "list reads only the condensed marker: {sql}"
         );
     }

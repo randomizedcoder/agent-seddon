@@ -2909,6 +2909,7 @@ impl From<agent_core::FleetSession> for pb::FleetSession {
             index: None,
             pr_authors: s.pr_authors,
             max_prs: s.max_prs,
+            post: s.post,
         }
     }
 }
@@ -2948,6 +2949,7 @@ impl From<pb::FleetSession> for agent_core::FleetSession {
             transport_id: s.transport_id,
             pr_authors: s.pr_authors,
             max_prs: s.max_prs,
+            post: s.post,
         };
         // Wire → core clamps hostile numbers (poll bounds, timestamps); the store
         // validates fail-closed on put.
@@ -5656,6 +5658,7 @@ mod tests {
             transport_id: "slack-primary".into(),
             pr_authors: vec!["alice".into(), "bob-2".into()],
             max_prs: 10,
+            post: "both".into(),
         }
     }
 

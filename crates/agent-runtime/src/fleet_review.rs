@@ -410,6 +410,7 @@ mod tests {
             transport_id: String::new(),
             pr_authors: Vec::new(),
             max_prs: 0,
+            post: String::new(),
         }
     }
 

@@ -180,6 +180,7 @@ pub(crate) mod testdata {
             transport_id: String::new(),
             pr_authors: Vec::new(),
             max_prs: 0,
+            post: String::new(),
         }
     }
 }
@@ -260,6 +261,12 @@ mod tests {
         Op::Put(Box::new(r))
     }
 
+    fn put_with_post(post: &str) -> Op {
+        let mut r = row("x");
+        r.post = post.to_string();
+        Op::Put(Box::new(r))
+    }
+
     // --- CRUD contract: one table over every op class, `desc` + `expect` per row ---
 
     #[rstest]
@@ -315,6 +322,33 @@ mod tests {
     #[case::adversarial_author_leading_hyphen("a leading-hyphen author is rejected", put_with_authors(&["-lead"]), Expect::Err)]
     #[case::adversarial_author_double_hyphen("a double-hyphen author is rejected", put_with_authors(&["a--b"]), Expect::Err)]
     #[case::adversarial_author_unicode("a non-ASCII author is rejected", put_with_authors(&["\u{430}dmin"]), Expect::Err)]
+    #[case::positive_post_condensed(
+        "post = condensed is accepted",
+        put_with_post("condensed"),
+        Expect::Ok
+    )]
+    #[case::positive_post_one_line(
+        "post = one_line is accepted",
+        put_with_post("one_line"),
+        Expect::Ok
+    )]
+    #[case::positive_post_both("post = both is accepted", put_with_post("both"), Expect::Ok)]
+    #[case::corner_post_empty_is_full(
+        "an unset post is accepted (full)",
+        put_with_post(""),
+        Expect::Ok
+    )]
+    #[case::negative_post_wrong_case(
+        "post = Full (wrong case) is rejected",
+        put_with_post("Full"),
+        Expect::Err
+    )]
+    #[case::adversarial_unknown_variant_rejected(
+        "an unknown post is rejected, not defaulted",
+        put_with_post("everything"),
+        Expect::Err
+    )]
+    #[case::adversarial_post_huge("a 1 MB post is rejected", put_with_post(&"a".repeat(1 << 20)), Expect::Err)]
     #[tokio::test]
     async fn crud_contract(#[case] desc: &str, #[case] op: Op, #[case] expect: Expect) {
         let store = MemoryFleet::new();

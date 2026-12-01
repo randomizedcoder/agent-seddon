@@ -2655,6 +2655,7 @@ async fn fleet_review_now_unimplemented_without_orchestrator() {
 struct RecordingApprover {
     outcome: agent_core::ApproveOutcome,
     seen: std::sync::Mutex<Vec<String>>,
+    posts: std::sync::Mutex<Vec<Option<agent_core::PostVersion>>>,
 }
 #[async_trait]
 impl agent_core::FleetApprover for RecordingApprover {
@@ -2662,8 +2663,10 @@ impl agent_core::FleetApprover for RecordingApprover {
         &self,
         review_id: &str,
         _approved_by: Option<&str>,
+        post: Option<agent_core::PostVersion>,
     ) -> agent_core::Result<agent_core::ApproveOutcome> {
         self.seen.lock().unwrap().push(review_id.to_string());
+        self.posts.lock().unwrap().push(post);
         Ok(self.outcome.clone())
     }
 }
@@ -2677,6 +2680,7 @@ impl agent_core::FleetApprover for ErrApprover {
         &self,
         _review_id: &str,
         _approved_by: Option<&str>,
+        _post: Option<agent_core::PostVersion>,
     ) -> agent_core::Result<agent_core::ApproveOutcome> {
         Err(agent_core::Error::Fleet("post failed".into()))
     }
@@ -2689,6 +2693,7 @@ fn approver_router(
     let approver = Arc::new(RecordingApprover {
         outcome,
         seen: std::sync::Mutex::new(Vec::new()),
+        posts: std::sync::Mutex::new(Vec::new()),
     });
     let router = tonic::transport::Server::builder().add_service(
         agent_grpc::server::ReviewFleetSvc::new(store)
@@ -2696,6 +2701,52 @@ fn approver_router(
             .into_server(),
     );
     (approver, router)
+}
+
+// The Approve "what to post" choice crosses the wire: none keeps the row's choice, and
+// each version arrives as itself. Over TCP and UDS.
+#[rstest]
+#[case::positive_row_default(Transport::Tcp, None)]
+#[case::positive_full(Transport::Tcp, Some(agent_core::PostVersion::Full))]
+#[case::positive_condensed(Transport::Uds, Some(agent_core::PostVersion::Condensed))]
+#[case::positive_one_line(Transport::Tcp, Some(agent_core::PostVersion::OneLine))]
+#[case::positive_both(Transport::Uds, Some(agent_core::PostVersion::Both))]
+#[tokio::test]
+async fn positive_fleet_approve_post_choice_crosses(
+    #[case] transport: Transport,
+    #[case] post: Option<agent_core::PostVersion>,
+) {
+    let (approver, router) = approver_router(agent_core::ApproveOutcome::AlreadyPosted);
+    let (dial, _srv) = spawn(transport, router).await;
+    let client = agent_grpc::client::GrpcFleet::connect(&dial).unwrap();
+    client.approve_as("r-1", post).await.unwrap();
+    assert_eq!(*approver.posts.lock().unwrap(), vec![post]);
+}
+
+// An unknown wire `post` is refused before the approver runs, never mapped to a default.
+#[rstest]
+#[case::adversarial_unknown_variant("everything")]
+#[case::adversarial_wrong_case("Both")]
+#[case::adversarial_huge("x".repeat(1 << 16))]
+#[tokio::test]
+async fn adversarial_fleet_approve_unknown_post_rejected(#[case] post: String) {
+    let (approver, router) = approver_router(agent_core::ApproveOutcome::AlreadyPosted);
+    let (dial, _srv) = spawn(Transport::Tcp, router).await;
+    let mut raw = pb::review_fleet_service_client::ReviewFleetServiceClient::new(
+        dial.connect_lazy().unwrap(),
+    );
+    let err = raw
+        .approve(pb::ApproveRequest {
+            review_id: "r-1".into(),
+            post,
+        })
+        .await
+        .expect_err("an unknown post is refused");
+    assert_eq!(err.code(), tonic::Code::InvalidArgument);
+    assert!(
+        approver.seen.lock().unwrap().is_empty(),
+        "the approver never ran"
+    );
 }
 
 // Approve reaches the approver over the wire; a fresh post maps `Posted{url}` → wire
@@ -3264,6 +3315,7 @@ impl agent_core::FleetApprover for SkipApprover {
         &self,
         _review_id: &str,
         _approved_by: Option<&str>,
+        _post: Option<agent_core::PostVersion>,
     ) -> agent_core::Result<agent_core::ApproveOutcome> {
         Ok(agent_core::ApproveOutcome::Skipped)
     }
@@ -3338,6 +3390,7 @@ async fn negative_fleet_skip_unsupported(#[case] description: &str, #[case] wire
         fleet_client_router(Arc::new(RecordingApprover {
             outcome: agent_core::ApproveOutcome::NotFound,
             seen: std::sync::Mutex::new(Vec::new()),
+            posts: std::sync::Mutex::new(Vec::new()),
         }) as Arc<dyn agent_core::FleetApprover>)
     } else {
         agent_grpc::server::review_fleet_router(Arc::new(agent_review_fleet::MemoryFleet::new()))
@@ -3364,6 +3417,7 @@ impl agent_core::FleetApprover for BulkSkipApprover {
         &self,
         _review_id: &str,
         _approved_by: Option<&str>,
+        _post: Option<agent_core::PostVersion>,
     ) -> agent_core::Result<agent_core::ApproveOutcome> {
         Ok(agent_core::ApproveOutcome::NotFound)
     }

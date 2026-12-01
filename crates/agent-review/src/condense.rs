@@ -167,7 +167,10 @@ fn condense_prompt(p: CondenseParams) -> String {
 /// The completion request for one condense call over the review `narrative`. It carries
 /// `RouteRole::Summarize`, so a task router can send it to the strong tier.
 pub fn condense_request(narrative: &str, p: CondenseParams) -> CompletionRequest {
-    let narrative = &narrative[..narrative.floor_char_boundary(MAX_NARRATIVE_BYTES)];
+    // The model never sees a secret the review quoted (the draft itself is redacted too).
+    // Redact before the cut: a token the cut split would no longer match.
+    let redacted = crate::redact(narrative);
+    let narrative = &redacted[..redacted.floor_char_boundary(MAX_NARRATIVE_BYTES)];
     CompletionRequest {
         messages: vec![
             Message::system(condense_prompt(p)),
@@ -210,7 +213,8 @@ pub fn clamp_condensed(v: &Value, p: CondenseParams) -> Result<Condensed, Conden
         let s = item
             .as_str()
             .ok_or(CondenseError::Shape("a bullet is not a string"))?;
-        let line = clean_line(s, p.max_line_chars);
+        // Redact before cleaning, so a cut can't leave a token too short to match.
+        let line = clean_line(&crate::redact(s), p.max_line_chars);
         if !line.is_empty() && bullets.len() < p.max_bullets {
             bullets.push(line);
         }
@@ -220,7 +224,7 @@ pub fn clamp_condensed(v: &Value, p: CondenseParams) -> Result<Condensed, Conden
     }
     Ok(Condensed {
         bullets,
-        one_line: clean_line(one_line, ONE_LINE_MAX_CHARS),
+        one_line: clean_line(&crate::redact(one_line), ONE_LINE_MAX_CHARS),
     })
 }
 
@@ -319,7 +323,37 @@ fn neutralize(line: &str) -> String {
         return String::new();
     }
     // A removed tag leaves a double space.
-    trimmed.split_whitespace().collect::<Vec<_>>().join(" ")
+    let joined = trimmed.split_whitespace().collect::<Vec<_>>().join(" ");
+    escape_brackets(&joined)
+}
+
+/// Escape each unescaped `[` outside code spans as `\[`. A short version may be posted
+/// next to the full review, whose `[1]: https://…` definition would otherwise turn a
+/// `[text][1]` or a bare `[1]` here into a live link. Code spans render `\[` literally, so
+/// they are left alone.
+fn escape_brackets(line: &str) -> String {
+    if !line.contains('[') {
+        return line.to_string();
+    }
+    let mut out = String::with_capacity(line.len() + 8);
+    for seg in segments(line) {
+        match seg {
+            Seg::Code(c) => out.push_str(c),
+            Seg::Text(t) => {
+                let b = t.as_bytes();
+                for (i, ch) in t.char_indices() {
+                    if ch == '[' {
+                        let escapes = b[..i].iter().rev().take_while(|&&c| c == b'\\').count();
+                        if escapes % 2 == 0 {
+                            out.push('\\');
+                        }
+                    }
+                    out.push(ch);
+                }
+            }
+        }
+    }
+    out
 }
 
 fn neutralize_text(t: &str, fence: &str) -> String {
@@ -502,7 +536,7 @@ mod tests {
         "`http://evil`"
     )]
     // desc: a nested-paren link the regex can't take. expect: `](` broken, URL inert.
-    #[case::adversarial_nested_paren_link("[t](https://x/(a))", 200, "[t] (`https://x/(a))`")]
+    #[case::adversarial_nested_paren_link("[t](https://x/(a))", 200, r"\[t] (`https://x/(a))`")]
     // desc: raw HTML with a handler. expect: the tag removed.
     #[case::adversarial_html_tag_in_bullet("x <img src=x onerror=alert(1)> y", 200, "x y")]
     // desc: a details tag pair. expect: removed, text kept.
@@ -555,6 +589,17 @@ mod tests {
     #[case::negative_only_markers(" - # > ", 200, "")]
     // desc: a 1 MB string. expect: capped at the budget.
     #[case::adversarial_huge_string(&"b".repeat(1 << 20), 200, &format!("{}…", "b".repeat(199)))]
+    // desc: a reference link whose definition could come from the full review it is
+    // posted beside. expect: every `[` escaped, so neither half can resolve.
+    #[case::adversarial_reference_link_escaped("see [docs][1]", 200, r"see \[docs]\[1]")]
+    // desc: a shortcut reference (`[1]` alone resolves too). expect: escaped.
+    #[case::adversarial_shortcut_reference_escaped("see [1]", 200, r"see \[1]")]
+    // desc: an escaped backslash leaves the bracket live. expect: the bracket escaped.
+    #[case::adversarial_escaped_backslash_then_bracket(r"a \\[x]", 200, r"a \\\[x]")]
+    // desc: an already-escaped bracket. expect: unchanged, not double-escaped.
+    #[case::corner_escaped_bracket_kept(r"a \[x]", 200, r"a \[x]")]
+    // desc: a bracket in a code span renders literally. expect: untouched.
+    #[case::corner_bracket_in_code_span_kept("use `v[0]` here", 200, "use `v[0]` here")]
     fn clean_line_cases(#[case] input: &str, #[case] max: usize, #[case] want: &str) {
         let got = clean_line(input, max);
         assert_eq!(got, want);
@@ -658,6 +703,8 @@ mod tests {
         }
         .markdown();
         assert!(md.len() <= CONDENSED_MAX_BYTES, "{} bytes", md.len());
+        // Never the history list's presence marker, which `record_draft` refuses.
+        assert!(md.starts_with("- ") && md != agent_core::CONDENSED_LIST_MARKER);
         if want.is_empty() {
             assert!(md.ends_with(MORE_MARKER), "the cut is marked");
             for line in md.lines().filter(|l| *l != "- …") {
@@ -687,5 +734,20 @@ mod tests {
             user.len()
         );
         assert_eq!(user.contains(narrative), whole);
+    }
+
+    /// desc: a token the 64 KiB cut would split. expect: no part of it reaches the model.
+    #[rstest]
+    #[case::adversarial_token_straddles_the_cut(MAX_NARRATIVE_BYTES - 10)]
+    #[case::boundary_token_ends_at_the_cut(MAX_NARRATIVE_BYTES - 36)]
+    #[case::corner_token_after_the_cut(MAX_NARRATIVE_BYTES + 10)]
+    fn condense_request_redacts_before_the_cut(#[case] pad: usize) {
+        let narrative = format!(
+            "{}ghp_abcdefghijklmnopqrstuvwxyz0123456789",
+            "r".repeat(pad)
+        );
+        let req = condense_request(&narrative, CondenseParams::default());
+        let user = req.messages[1].content_text();
+        assert!(!user.contains("ghp_"), "a token prefix reached the model");
     }
 }

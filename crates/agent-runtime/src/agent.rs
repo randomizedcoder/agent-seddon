@@ -939,6 +939,20 @@ async fn skip_with_lease(
     Ok((agent_core::SkipOutcome::Skipped, Some(skipped)))
 }
 
+/// What an approval posts: its own `post` choice, else the row's, composed from the
+/// draft's full body and its short versions. Returns the version asked for and the comment.
+#[cfg(all(feature = "review", feature = "fleet"))]
+fn compose_post(
+    post: Option<agent_core::PostVersion>,
+    row: &agent_core::FleetSession,
+    body: &str,
+    record: &agent_core::ReviewDraftRecord,
+) -> (agent_core::PostVersion, agent_review::post::PostBody) {
+    let asked = post.unwrap_or_else(|| row.post_version());
+    let composed = agent_review::post::post_body(asked, body, &record.condensed, &record.one_line);
+    (asked, composed)
+}
+
 /// A later row of a review (posted, skipped): a copy of the drafted record with the new
 /// `status` and who decided. Everything else, including the drafting time and the
 /// condensed and one-line reviews, carries over unchanged.
@@ -1041,6 +1055,7 @@ impl agent_core::FleetApprover for EngineApprover {
         &self,
         review_id: &str,
         approved_by: Option<&str>,
+        post: Option<agent_core::PostVersion>,
     ) -> agent_core::Result<agent_core::ApproveOutcome> {
         // C19 observability: a `fleet.approve` span carrying tenant/repo/pr/outcome as
         // attributes (pr is never a metric label), and the per-`(user,repo)` approval
@@ -1052,6 +1067,7 @@ impl agent_core::FleetApprover for EngineApprover {
             repo = tracing::field::Empty,
             pr = tracing::field::Empty,
             outcome = tracing::field::Empty,
+            post = tracing::field::Empty,
         );
         let sp = span.clone();
         async move {
@@ -1123,7 +1139,24 @@ impl agent_core::FleetApprover for EngineApprover {
             //
             // Post as a review COMMENT — the fleet advises; a human decides approve/merge.
             // The future does nothing until `post_with_lease` awaits it, after the lease.
-            let post = forge.review_pr(record.pr_number, agent_core::ReviewVerdict::Comment, &body);
+            // What to post: this approval's choice, else the row's. A missing short version
+            // falls back (to the condensed, then the full review), logged.
+            let (asked, composed) = compose_post(post, &row, &body, &record);
+            sp.record("post", composed.posted.as_str());
+            if let Some(why) = composed.fallback {
+                tracing::info!(
+                    review_id,
+                    asked = asked.as_str(),
+                    posted = composed.posted.as_str(),
+                    post_fallback = why,
+                    "approve: the asked-for version is empty; posting another"
+                );
+            }
+            let post = forge.review_pr(
+                record.pr_number,
+                agent_core::ReviewVerdict::Comment,
+                &composed.text,
+            );
             let comment = match post_with_lease(
                 &*self.post_lease,
                 review_id,
@@ -2417,7 +2450,14 @@ impl Agent {
     /// funnel as a `kind = "draft"` event so the telemetry sink writes an
     /// `agent_review_drafts` row. Mirrors [`Self::record_review`] but for the fleet's
     /// operational (non-anonymized) record.
-    pub async fn record_draft(&self, rec: agent_core::ReviewDraftRecord) {
+    pub async fn record_draft(&self, mut rec: agent_core::ReviewDraftRecord) {
+        // A record read from a history list carries only a presence marker for its
+        // condensed review. Saving it would replace the text with the marker, so refuse.
+        if rec.condensed == agent_core::CONDENSED_LIST_MARKER {
+            tracing::warn!(review_id = %rec.review_id,
+                "review draft recorded from a list read: the condensed review is not saved");
+            rec.condensed.clear();
+        }
         tracing::info!(
             review_id = %rec.review_id,
             repo = %rec.repo,
@@ -8774,6 +8814,48 @@ mod tests {
         assert_eq!(rec.status, agent_core::draft_status::DRAFTED);
     }
 
+    /// desc: #738 carry — a record read from a history list carries the condensed marker,
+    /// not the text; recording it must not save the marker as the review.
+    /// expect: the recorded condensed text.
+    #[cfg(all(feature = "review", feature = "fleet"))]
+    #[rstest]
+    #[case::positive_text_saved("- a\n", "- a\n")]
+    #[case::corner_empty_saved_empty("", "")]
+    #[case::adversarial_list_marker_not_saved(agent_core::CONDENSED_LIST_MARKER, "")]
+    #[tokio::test]
+    async fn record_draft_never_saves_the_list_marker(#[case] condensed: &str, #[case] want: &str) {
+        let memory = RecordingMemory::new();
+        let agent = Agent::new(
+            Arc::new(FnProvider::new(|_req: &CompletionRequest| final_turn("ok"))),
+            ToolRegistry::new(),
+            Arc::new(memory.clone()),
+            Arc::new(StaticContext),
+            Arc::new(crate::policy::AutoApprove),
+            Metrics::new(),
+            settings(false),
+        );
+        let mut rec = agent_core::ReviewDraftRecord::from_facts(
+            "rid-1",
+            "owner__repo",
+            7,
+            &ch6_facts(1, Vec::new()),
+            "/w/reviews/pr-7.md",
+            agent_core::draft_status::SKIPPED,
+        );
+        rec.condensed = condensed.into();
+        rec.one_line = "kept".into();
+        agent.record_draft(rec).await;
+        let events = memory.events();
+        let got = events
+            .iter()
+            .find_map(|e| e.draft.as_ref())
+            .expect("a draft row");
+        assert_eq!(
+            (got.condensed.as_str(), got.one_line.as_str()),
+            (want, "kept")
+        );
+    }
+
     /// desc: `condensed_fields` maps one condense outcome to the record's two fields; a
     /// timeout and a provider error are soft.
     /// expect: the (condensed, one_line) pair.
@@ -8889,7 +8971,7 @@ mod tests {
     #[cfg(all(feature = "review", feature = "fleet"))]
     mod approve_plan {
         use super::*;
-        use agent_core::{draft_status, FleetSession, ReviewDraftRecord, SkipOutcome};
+        use agent_core::{draft_status, FleetSession, PostVersion, ReviewDraftRecord, SkipOutcome};
 
         fn rec(status: &str, repo: &str) -> ReviewDraftRecord {
             ReviewDraftRecord {
@@ -9097,6 +9179,81 @@ mod tests {
         ) {
             let got = plan_skip(status.map(|s| rec(s, "o__n"))).err();
             assert_eq!(got, expected, "{description}");
+        }
+
+        /// desc: an approval posts its own choice when it has one, else the row's; a hostile
+        /// row value reads as full, and an empty short version falls back.
+        /// expect: (asked, posted, the comment starts with).
+        #[rstest]
+        #[case::positive_row_default_full("", None, PostVersion::Full, PostVersion::Full, "# Full")]
+        #[case::positive_row_condensed(
+            "condensed",
+            None,
+            PostVersion::Condensed,
+            PostVersion::Condensed,
+            "- a"
+        )]
+        #[case::positive_override_beats_row(
+            "condensed",
+            Some(PostVersion::OneLine),
+            PostVersion::OneLine,
+            PostVersion::OneLine,
+            "one"
+        )]
+        #[case::positive_override_full_beats_row(
+            "both",
+            Some(PostVersion::Full),
+            PostVersion::Full,
+            PostVersion::Full,
+            "# Full"
+        )]
+        #[case::corner_both_wraps_full(
+            "both",
+            None,
+            PostVersion::Both,
+            PostVersion::Both,
+            "- a\n\n<details>"
+        )]
+        #[case::adversarial_unvalidated_row_value_reads_full(
+            "everything",
+            None,
+            PostVersion::Full,
+            PostVersion::Full,
+            "# Full"
+        )]
+        fn compose_post_cases(
+            #[case] row_post: &str,
+            #[case] post: Option<PostVersion>,
+            #[case] asked: PostVersion,
+            #[case] posted: PostVersion,
+            #[case] starts: &str,
+        ) {
+            let mut r = row("s", "o__n", true);
+            r.post = row_post.into();
+            let record = ReviewDraftRecord {
+                condensed: "- a\n".into(),
+                one_line: "one".into(),
+                ..rec(draft_status::DRAFTED, "o__n")
+            };
+            let (got_asked, got) = compose_post(post, &r, "# Full\n", &record);
+            assert_eq!((got_asked, got.posted), (asked, posted));
+            assert!(got.text.starts_with(starts), "{:?}", got.text);
+        }
+
+        /// desc: a draft drafted before condensing existed has no short versions; asking
+        /// for one posts the full review.
+        /// expect: the full review, with the fallback named.
+        #[rstest]
+        #[case::negative_condensed(PostVersion::Condensed, "condensed_empty")]
+        #[case::negative_one_line(PostVersion::OneLine, "one_line_empty")]
+        #[case::negative_both(PostVersion::Both, "condensed_empty")]
+        fn compose_post_old_draft_falls_back(#[case] post: PostVersion, #[case] why: &str) {
+            let record = rec(draft_status::DRAFTED, "o__n");
+            let (_, got) = compose_post(Some(post), &row("s", "o__n", true), "# Full\n", &record);
+            assert_eq!(
+                (got.posted, got.fallback, got.text.as_str()),
+                (PostVersion::Full, Some(why), "# Full\n")
+            );
         }
 
         /// desc: #737 carry — a posted or skipped row copies the drafted record: the PR's

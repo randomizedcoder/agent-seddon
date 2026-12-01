@@ -7894,6 +7894,10 @@
           "type": "integer",
           "format": "int64",
           "description": "Most PRs one poll reviews: the newest matching (0 ⇒ the poll cap; clamped to 64)."
+        },
+        "post": {
+          "type": "string",
+          "description": "What Approve posts for this row's drafts: \"full\" (or empty), \"condensed\", \"one_line\"\nor \"both\" (the condensed bullets, then the full review collapsed). Anything else is\nrejected."
         }
       },
       "description": "One durable roster row — a review session's identity, the repo it watches, how\nit reaches its forge, and its triggers. Mirrors `agent_core::FleetSession`."
@@ -10395,6 +10399,12 @@
     },
     "agent.v1.ReviewFleetService.ApproveBody": {
       "type": "object",
+      "properties": {
+        "post": {
+          "type": "string",
+          "description": "Overrides the row's `post` for this approval: \"full\", \"condensed\", \"one_line\" or\n\"both\". Empty keeps the row's choice; anything else is INVALID_ARGUMENT."
+        }
+      },
       "description": "Approve a persisted review draft and post it to its forge (review-fleet C17, the\napprove→post tail). `review_id` names the draft row (server-minted Uuid, persisted at\n`drafted`); the approval gesture is the ONLY thing that posts — nothing is posted\nwithout an explicit Approve call. Idempotent: a draft already `posted` is a no-op."
     },
     "agent.v1.ReviewFleetService.ReindexBody": {

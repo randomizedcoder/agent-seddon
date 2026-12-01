@@ -3371,6 +3371,48 @@ pub struct FleetSession {
     /// poll's own cap). Clamped to [`MAX_FLEET_PRS`].
     #[serde(default)]
     pub max_prs: u32,
+    /// What Approve posts for this row's drafts by default: `full` (or empty), `condensed`,
+    /// `one_line` or `both`. See [`PostVersion`]; anything else fails [`Self::validate`].
+    #[serde(default)]
+    pub post: String,
+}
+
+/// Which version of a review draft Approve posts.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub enum PostVersion {
+    /// The full review (the default).
+    #[default]
+    Full,
+    /// The condensed bullets.
+    Condensed,
+    /// The one-line review.
+    OneLine,
+    /// The condensed bullets, then the full review in a collapsed `<details>` block.
+    Both,
+}
+
+impl PostVersion {
+    /// Every version, in the order a picker lists them.
+    pub const ALL: [PostVersion; 4] = [Self::Full, Self::Condensed, Self::OneLine, Self::Both];
+
+    /// The wire and roster spelling.
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Full => "full",
+            Self::Condensed => "condensed",
+            Self::OneLine => "one_line",
+            Self::Both => "both",
+        }
+    }
+
+    /// Parse the wire and roster spelling. Empty is `Full` (an unset field); anything
+    /// else unknown is `None`, never a guess.
+    pub fn parse(s: &str) -> Option<Self> {
+        if s.is_empty() {
+            return Some(Self::Full);
+        }
+        Self::ALL.into_iter().find(|v| v.as_str() == s)
+    }
 }
 
 /// Most authors a roster row may filter on.
@@ -3486,7 +3528,20 @@ impl FleetSession {
                 truncate_for_log(bad)
             ));
         }
+        if PostVersion::parse(&self.post).is_none() {
+            return err(format!(
+                "fleet session `{}`: post {:?} is not one of full, condensed, one_line, both",
+                self.id,
+                truncate_for_log(&self.post)
+            ));
+        }
         Ok(())
+    }
+
+    /// The version Approve posts by default. An invalid `post` never passes
+    /// [`Self::validate`]; should one slip through, it reads as `Full`, today's behaviour.
+    pub fn post_version(&self) -> PostVersion {
+        PostVersion::parse(&self.post).unwrap_or_default()
     }
 }
 
@@ -6590,6 +6645,11 @@ pub struct ReviewDraftRecord {
     pub one_line: String,
 }
 
+/// What a history *list* stores in [`ReviewDraftRecord::condensed`] when a draft has a
+/// condensed review: a presence marker, not the text. A real condensed review is `- …` lines,
+/// so the two never collide. It must never be persisted.
+pub const CONDENSED_LIST_MARKER: &str = "…";
+
 impl ReviewDraftRecord {
     /// Build a draft record from the grounded [`ReviewFacts`] the review ran on. `repo`,
     /// `pr_number`, `review_id`, `draft_path`, and `status` are the fleet's own
@@ -7276,7 +7336,14 @@ pub trait FleetApprover: Send + Sync {
     /// than turning it into a path.
     /// `approved_by` is the caller's [`requester_label`] (S19), or `None` on an
     /// unauthenticated server; it is stored on the `posted` row.
-    async fn approve(&self, review_id: &str, approved_by: Option<&str>) -> Result<ApproveOutcome>;
+    /// `post` overrides the row's [`FleetSession::post`] for this one approval; `None` keeps
+    /// the row's choice.
+    async fn approve(
+        &self,
+        review_id: &str,
+        approved_by: Option<&str>,
+        post: Option<PostVersion>,
+    ) -> Result<ApproveOutcome>;
 
     /// Skip the draft named by `review_id`: it is never posted, and leaves the default
     /// review list. Claims the same [`FleetPostLease`] as `approve`, so a skip and an

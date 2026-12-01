@@ -66,6 +66,7 @@ extra fields:
 | `poll_secs` | Forge poll interval, clamped to `[MIN_FLEET_POLL_SECS, MAX_FLEET_POLL_SECS]` |
 | `pr_authors` | Forge logins whose PRs the poll reviews (empty ⇒ every author); each must pass `is_forge_login`, at most `MAX_FLEET_PR_AUTHORS` (16) |
 | `max_prs` | The most PRs one poll emits — the **newest** matching ones (`0` ⇒ the 64 cap; clamped to `MAX_FLEET_PRS`) |
+| `post` | What Approve posts for this row's drafts: `full` (default, or empty), `condensed`, `one_line` or `both` (the bullets, then the full review collapsed). Anything else is rejected |
 | `enabled` | Whether the fleet server admits/drives it |
 | `created_at`, `updated_at` | Unix-seconds metadata (clamped non-negative) |
 
@@ -286,8 +287,26 @@ render inert. Condensing is fail-soft: on a timeout, an error or a reply that cl
 the draft is recorded without the short versions. Both ride on the draft row (ClickHouse columns
 `condensed`, `one_line`) and over the wire: `ReviewSummary.one_line` and `has_condensed` in a list,
 the condensed text in `GetReviewReply.condensed_body`. A history list reads only a presence marker,
-never the up-to-4 KiB text. Posting them is the next increment; today Approve still posts the full
-review.
+never the up-to-4 KiB text.
+
+**Approve posts the version you choose.** The roster row's `post` sets the default; an
+`ApproveRequest.post` overrides it for one approval (an unknown value is `INVALID_ARGUMENT`).
+[`agent_review::post::post_body`](../../crates/agent-review/src/post.rs) composes the comment:
+
+| `post` | Posted |
+|---|---|
+| `full` | The full review (as before) |
+| `condensed` | The bullets; with none, the full review (`post_fallback=condensed_empty`) |
+| `one_line` | The one line; with none, the bullets, then the full review (`post_fallback=one_line_empty`) |
+| `both` | The bullets, then `<details><summary>Full review</summary>` + the full review + `</details>`; with no bullets, the full review |
+
+For `both`, the full review is model output, so a `<details`/`</details` in any case or
+spelling HTML reads as one, and every `<!--`, has its `<` escaped (inside code too); a code
+fence it leaves open is closed; and it is cut, at a line break where it can be, to keep the
+comment within GitHub's 65,536 characters with the wrapper closed. The short versions escape
+every `[` outside code, so a `[1]: https://…` definition in the full review can't turn
+them into links. A draft from before condensing has no short versions and posts in full. The
+`fleet.approve` span records the version posted.
 
 **Review session tools are rooted at the PR.** Grounding reads the worktree, and so must the
 model's own tools. The orchestrator passes a

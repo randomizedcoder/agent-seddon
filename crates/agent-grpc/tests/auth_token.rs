@@ -1072,6 +1072,7 @@ impl agent_core::FleetApprover for FleetRecorder {
         &self,
         review_id: &str,
         approved_by: Option<&str>,
+        _post: Option<agent_core::PostVersion>,
     ) -> agent_core::Result<agent_core::ApproveOutcome> {
         self.approvals
             .lock()
@@ -1132,6 +1133,7 @@ async fn review_now_and_approve_are_attributed_to_the_caller(
         .approve(fleet_req(
             pb::ApproveRequest {
                 review_id: "r1".into(),
+                ..Default::default()
             },
             &token,
         ))
