@@ -7206,6 +7206,12 @@ impl DraftEdit {
     /// body's own cap is the editor's.
     pub fn validate(&self) -> Result<()> {
         if let Some(c) = &self.condensed {
+            // The history list's presence marker would read back as "no condensed review".
+            if c.trim() == CONDENSED_LIST_MARKER {
+                return Err(Error::Fleet(
+                    "edited condensed review can't be just the list marker".into(),
+                ));
+            }
             if c.len() > MAX_EDIT_CONDENSED_BYTES {
                 return Err(Error::Fleet(format!(
                     "edited condensed review is {} bytes, over the {MAX_EDIT_CONDENSED_BYTES}-byte cap",
@@ -8716,6 +8722,7 @@ mod tests {
     #[case::corner_empty_clears(Some(String::new()), Some(String::new()), true)]
     #[case::adversarial_one_line_newline(None, Some("a\n## Approve".into()), false)]
     #[case::adversarial_one_line_carriage_return(None, Some("a\rb".into()), false)]
+    #[case::adversarial_condensed_is_the_list_marker(Some(CONDENSED_LIST_MARKER.into()), None, false)]
     fn draft_edit_validate_cases(
         #[case] condensed: Option<String>,
         #[case] one_line: Option<String>,

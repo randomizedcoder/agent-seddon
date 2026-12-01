@@ -311,7 +311,7 @@ them into links. A draft from before condensing has no short versions and posts 
 **The short versions are editable.** `UpdateReview` takes an optional `condensed_body` and
 `one_line` (absent leaves a field alone, `""` clears it) next to the always-sent `body`, and an
 `expected_body_sha256`: the `GetReviewReply.body_sha256` the edit started from. A mismatch
-answers `conflict` and writes nothing, so a stale resend can't revert someone else's save.
+answers `conflict` and writes nothing, so a stale resend can't revert someone else's body edit. (The short versions themselves are last-writer-wins.)
 Edits go to a sidecar next to the draft (`<draft>.md.short.json`), which GetReview and Approve
 read over the record; the posted row then records them. (The editor writes no history row, so
 the list shows the generated versions until then.) Editing the full body marks the

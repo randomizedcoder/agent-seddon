@@ -1355,8 +1355,22 @@ async fn read_sidecar(fleet_root: &Path, draft_path: &str) -> Option<ShortVersio
         tracing::warn!(bytes = bytes.len(), "draft sidecar over its cap; ignored");
         return None;
     }
-    match serde_json::from_slice(&bytes) {
-        Ok(v) => Some(v),
+    match serde_json::from_slice::<ShortVersions>(&bytes) {
+        // Hold a read to the contract an edit is held to.
+        Ok(v) => {
+            let as_edit = agent_core::DraftEdit {
+                condensed: Some(v.condensed.clone()),
+                one_line: Some(v.one_line.clone()),
+                ..Default::default()
+            };
+            match as_edit.validate() {
+                Ok(()) => Some(v),
+                Err(e) => {
+                    tracing::warn!(error = %e, "draft sidecar out of contract; ignored");
+                    None
+                }
+            }
+        }
         Err(e) => {
             tracing::warn!(error = %e, "draft sidecar malformed; ignored");
             None
@@ -1385,7 +1399,7 @@ struct EngineDraftEditor {
     history: Arc<dyn agent_core::FleetHistory>,
     /// The fleet workspace root every draft path must resolve under (`[review_fleet] root`).
     fleet_root: PathBuf,
-    /// One save at a time: the body check, the writes and the row are one step.
+    /// One save at a time: the body check and the writes are one step (in this process).
     lock: tokio::sync::Mutex<()>,
 }
 
@@ -1456,17 +1470,9 @@ impl agent_core::FleetDraftEditor for EngineDraftEditor {
             &record.condensed,
         );
 
-        if body_changed {
-            let safe = confine_draft_path(&self.fleet_root, &record.draft_path)?;
-            tokio::fs::write(&safe, edit.body.as_bytes())
-                .await
-                .map_err(|e| {
-                    agent_core::Error::Fleet(format!(
-                        "cannot write draft {:?}: {e}",
-                        record.draft_path
-                    ))
-                })?;
-        }
+        // The sidecar first, then the body: if the body write fails, the body (and so its
+        // hash) is unchanged, and the same save can simply be retried. (A stale flag set
+        // ahead of a failed body write is cleared by the retry or the next condensed edit.)
         if short_changed || condensed_stale != was_stale {
             let side = ShortVersions {
                 condensed: record.condensed.clone(),
@@ -1485,6 +1491,17 @@ impl agent_core::FleetDraftEditor for EngineDraftEditor {
             tokio::fs::rename(&tmp, &safe).await.map_err(|e| {
                 agent_core::Error::Fleet(format!("cannot write draft sidecar: {e}"))
             })?;
+        }
+        if body_changed {
+            let safe = confine_draft_path(&self.fleet_root, &record.draft_path)?;
+            tokio::fs::write(&safe, edit.body.as_bytes())
+                .await
+                .map_err(|e| {
+                    agent_core::Error::Fleet(format!(
+                        "cannot write draft {:?}: {e}",
+                        record.draft_path
+                    ))
+                })?;
         }
         // No history row here: it would carry `status` from a read that may predate a post or
         // skip still in flight (the history is eventually consistent), and land newer than it,
@@ -4722,6 +4739,7 @@ mod tests {
     #[case::adversarial_malformed_sidecar("garbage")]
     #[case::adversarial_oversized_sidecar("huge")]
     #[case::adversarial_symlink_sidecar_out_of_root("symlink")]
+    #[case::adversarial_multiline_one_line_in_sidecar("multiline")]
     #[tokio::test]
     async fn hostile_sidecar_is_ignored(#[case] kind: &str) {
         use agent_core::FleetDraftReader;
@@ -4734,6 +4752,11 @@ mod tests {
         let evil = r#"{"condensed":"- evil\n","one_line":"evil","condensed_stale":true}"#;
         match kind {
             "garbage" => std::fs::write(&side, "{not json").unwrap(),
+            "multiline" => std::fs::write(
+                &side,
+                r#"{"condensed":"- a\n","one_line":"ok\n## Approve"}"#,
+            )
+            .unwrap(),
             "huge" => std::fs::write(
                 &side,
                 format!(
@@ -4756,6 +4779,82 @@ mod tests {
                 got.condensed_stale
             ),
             ("- a\n", "one", false)
+        );
+    }
+
+    /// desc: #740 review — Approve posts the edited text: a save writes the sidecar, Approve
+    /// lays it over the record it read, and composes the post from that.
+    /// expect: the posted comment is the edited version.
+    #[cfg(feature = "fleet")]
+    #[rstest]
+    #[case::positive_edited_condensed_posted(agent_core::PostVersion::Condensed, "- edited")]
+    #[case::positive_edited_one_line_posted(agent_core::PostVersion::OneLine, "edited one")]
+    #[tokio::test]
+    async fn approve_posts_the_edited_short_version(
+        #[case] post: agent_core::PostVersion,
+        #[case] want: &str,
+    ) {
+        use agent_core::FleetDraftEditor;
+        let (root, editor, reader) = short_setup();
+        let edit = agent_core::DraftEdit {
+            body: "ORIGINAL".into(),
+            condensed: Some("- edited\n".into()),
+            one_line: Some("edited one".into()),
+            ..Default::default()
+        };
+        editor.update("rid", &edit).await.unwrap();
+        // What the approver does: the record from history, then the sidecar over it.
+        let mut record = reader.history.draft_by_id("rid").await.unwrap().unwrap();
+        assert_eq!(
+            record.condensed, "- a\n",
+            "history still holds the generated version"
+        );
+        overlay_sidecar(&root, &mut record).await;
+        let (_, got) = compose_post(
+            Some(post),
+            &agent_core::FleetSession::default(),
+            "ORIGINAL",
+            &record,
+        );
+        assert_eq!(got.text, want);
+    }
+
+    /// desc: #740 review — a failed body write leaves the body (and its hash) unchanged, so
+    /// the same save can be retried and succeeds.
+    /// expect: the first save errs with the body untouched; the retry saves.
+    #[tokio::test]
+    async fn failed_body_write_is_retryable() {
+        use agent_core::FleetDraftEditor;
+        use std::os::unix::fs::PermissionsExt;
+        let (root, editor, reader) = short_setup();
+        let md = root
+            .join("runpod")
+            .join("host")
+            .join("reviews")
+            .join("pr-7-rrid.md");
+        std::fs::set_permissions(&md, std::fs::Permissions::from_mode(0o444)).unwrap();
+        let edit = agent_core::DraftEdit {
+            body: "NEW".into(),
+            condensed: Some("- b\n".into()),
+            expected_body_sha256: agent_core::body_sha256("ORIGINAL"),
+            ..Default::default()
+        };
+        let first = editor.update("rid", &edit).await;
+        // Root ignores file modes; the check is only meaningful as a normal user.
+        if first.is_ok() {
+            return;
+        }
+        assert_eq!(std::fs::read_to_string(&md).unwrap(), "ORIGINAL");
+        std::fs::set_permissions(&md, std::fs::Permissions::from_mode(0o644)).unwrap();
+        assert!(matches!(
+            editor.update("rid", &edit).await.unwrap(),
+            agent_core::UpdateOutcome::Updated { .. }
+        ));
+        use agent_core::FleetDraftReader;
+        let got = reader.read_body("rid").await.unwrap().unwrap();
+        assert_eq!(
+            (got.body.as_str(), got.record.condensed.as_str()),
+            ("NEW", "- b\n")
         );
     }
 

@@ -345,7 +345,11 @@ Editing the short versions. Departures from [Editing](#editing) and the storage 
   answers `INVALID_ARGUMENT` before any lookup. User edits are not re-cleaned (the author
   chose the text); posting still escapes the `<details>` wrapper.
 - **One save at a time.** The editor holds a per-process lock across the hash check and the
-  writes (one fleet process serves edits), instead of the post lease.
+  writes (one fleet process serves edits), instead of the post lease. The sidecar is written
+  before the body, so a failed body write leaves the body and its hash unchanged and the same
+  save can be retried. A sidecar is held to the edit contract on read too (a value over the
+  caps, or a multi-line one line, and it is ignored). Editing the condensed review to exactly the
+  list marker `…` is refused.
 - **The stale rule.** Editing the condensed review clears the flag; changing the body sets it
   when there is a condensed review; anything else keeps it. Editing only the one line leaves it.
 
