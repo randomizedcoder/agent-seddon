@@ -1,5 +1,6 @@
 import 'package:agent_portal/src/post_choice.dart';
-import 'package:flutter/services.dart' show TextEditingValue;
+import 'package:flutter/services.dart'
+    show TextEditingValue, TextRange, TextSelection;
 import 'package:flutter_test/flutter_test.dart';
 
 /// The Approve "what to post" choice (review-graph 2c): the wire spellings, what a
@@ -72,5 +73,26 @@ void main() {
         expect(capRunes(v(''), v(input)).text, want);
       });
     }
+  });
+
+  group('capRunes keeps the caret and composing range', () {
+    test('adversarial_ime_composition_survives_the_cut', () {
+      final next = TextEditingValue(
+        text: 'x' * 300,
+        selection: const TextSelection.collapsed(offset: 290),
+        composing: const TextRange(start: 278, end: 290),
+      );
+      final got = capRunes(const TextEditingValue(), next);
+      expect(got.text.length, 280);
+      expect(got.selection, const TextSelection.collapsed(offset: 280));
+      expect(got.composing, const TextRange(start: 278, end: 280));
+    });
+    test('corner_composition_past_the_cut_is_dropped', () {
+      final next = TextEditingValue(
+        text: 'x' * 300,
+        composing: const TextRange(start: 290, end: 295),
+      );
+      expect(capRunes(const TextEditingValue(), next).composing, TextRange.empty);
+    });
   });
 }

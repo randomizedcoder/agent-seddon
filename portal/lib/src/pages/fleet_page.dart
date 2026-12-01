@@ -134,12 +134,20 @@ class _FleetPageState extends State<FleetPage> {
   // The short versions a draft's detail pane last read (GetReview), by review id.
   // The list comes from the history, which an edit doesn't update until the draft
   // is posted, so Approve and the list row prefer these.
-  final Map<String, ({bool hasCondensed, String oneLine})> _shortSeen = {};
+  final Map<String, ({String condensed, String oneLine})> _shortSeen = {};
 
-  /// A draft's short versions: what its detail pane last read, else the list's.
-  ({bool hasCondensed, String oneLine}) _short(ReviewSummary r) =>
-      _shortSeen[r.reviewId] ??
-      (hasCondensed: r.hasCondensed, oneLine: r.oneLine);
+  /// A draft's short versions: what was last read of it, else the list's (which
+  /// has only whether there is a condensed review, not its text).
+  ({bool hasCondensed, String condensed, String oneLine}) _short(
+          ReviewSummary r) =>
+      switch (_shortSeen[r.reviewId]) {
+        final seen? => (
+            hasCondensed: seen.condensed.trim().isNotEmpty,
+            condensed: seen.condensed,
+            oneLine: seen.oneLine,
+          ),
+        null => (hasCondensed: r.hasCondensed, condensed: '', oneLine: r.oneLine),
+      };
   bool _loading = true;
   String? _error;
   bool _showSessions = false;
@@ -193,6 +201,9 @@ class _FleetPageState extends State<FleetPage> {
       if (!mounted || gen != _reloadGen) return;
       setState(() {
         _reviews = reviews;
+        // Keep only what was read of drafts still listed.
+        final listed = {for (final r in reviews) r.reviewId};
+        _shortSeen.removeWhere((id, _) => !listed.contains(id));
         // The cap is on what the server sent, before [keeps] filtered it.
         _capped = listed.length >= _listCap;
         _sessions = sessions;
@@ -468,6 +479,17 @@ class _FleetPageState extends State<FleetPage> {
     // first listed sets the default (the operator can still pick).
     final rowPost =
         _sessions.where((s) => s.repo == r.repo).firstOrNull?.post ?? '';
+    // Read the draft now: the list's short versions can be stale (another operator
+    // may have edited them), and the dialog shows what will be posted.
+    try {
+      final fresh = await widget.clients.fleet
+          .getReview(GetReviewRequest()..reviewId = r.reviewId);
+      _shortSeen[r.reviewId] =
+          (condensed: fresh.condensedBody, oneLine: fresh.meta.oneLine);
+    } catch (_) {
+      // Fall back to what is known; the agent falls back too.
+    }
+    if (!mounted) return;
     final short = _short(r);
     var choice = initialPostChoice(rowPost,
         hasCondensed: short.hasCondensed, oneLine: short.oneLine);
@@ -496,24 +518,49 @@ class _FleetPageState extends State<FleetPage> {
                     mainAxisSize: MainAxisSize.min,
                     children: [
                       for (final c in PostChoice.values)
-                        RadioListTile<PostChoice>(
-                          key: Key('fleet.approve.post.${c.wire}'),
-                          contentPadding: EdgeInsets.zero,
-                          dense: true,
-                          title: Text(c.label),
-                          value: c,
-                          // The agent would fall back, so don't offer a version
-                          // the draft hasn't got.
-                          enabled: postChoiceAvailable(c,
-                              hasCondensed: short.hasCondensed,
-                              oneLine: short.oneLine),
-                          subtitle: postChoiceAvailable(c,
-                                  hasCondensed: short.hasCondensed,
-                                  oneLine: short.oneLine)
-                              ? null
-                              : const Text('This draft has none'),
-                        ),
+                        if (postChoiceAvailable(c,
+                                hasCondensed: short.hasCondensed,
+                                oneLine: short.oneLine)
+                            case final available)
+                          RadioListTile<PostChoice>(
+                            key: Key('fleet.approve.post.${c.wire}'),
+                            contentPadding: EdgeInsets.zero,
+                            dense: true,
+                            title: Text(c.label),
+                            value: c,
+                            // The agent would fall back, so don't offer a version
+                            // the draft hasn't got.
+                            enabled: available,
+                            subtitle:
+                                available ? null : const Text('This draft has none'),
+                          ),
                     ],
+                  ),
+                ),
+                const SizedBox(height: 8),
+                // What will be posted, so the choice isn't made blind.
+                Container(
+                  key: const Key('fleet.approve.preview'),
+                  width: double.infinity,
+                  constraints: const BoxConstraints(maxHeight: 140),
+                  padding: const EdgeInsets.all(8),
+                  decoration: BoxDecoration(
+                    border: Border.all(color: Theme.of(ctx).dividerColor),
+                  ),
+                  child: SingleChildScrollView(
+                    child: Text(
+                      switch (choice) {
+                        PostChoice.full => 'The full review, as shown under Full.',
+                        PostChoice.oneLine => short.oneLine,
+                        PostChoice.condensed => short.condensed.isEmpty
+                            ? 'The concise version.'
+                            : short.condensed,
+                        PostChoice.both => short.condensed.isEmpty
+                            ? 'The concise version, then the full review collapsed.'
+                            : '${short.condensed}\n(then the full review, collapsed)',
+                      },
+                      style: Theme.of(ctx).textTheme.bodySmall,
+                    ),
                   ),
                 ),
               ],
@@ -810,9 +857,8 @@ class _FleetPageState extends State<FleetPage> {
                   readOnly: _view == _View.history,
                   onApprove: () => _approve(_selected!),
                   onSkip: () => _skip(_selected!),
-                  onShortVersions: (id, hasCondensed, oneLine) => setState(() =>
-                      _shortSeen[id] =
-                          (hasCondensed: hasCondensed, oneLine: oneLine)),
+                  onShortVersions: (id, condensed, oneLine) => setState(() =>
+                      _shortSeen[id] = (condensed: condensed, oneLine: oneLine)),
                 ),
         ),
       ],
@@ -1033,7 +1079,7 @@ class _DraftDetail extends StatefulWidget {
 
   /// Reports the short versions each read of the draft found, so Approve offers
   /// what was just saved.
-  final void Function(String reviewId, bool hasCondensed, String oneLine)
+  final void Function(String reviewId, String condensed, String oneLine)
       onShortVersions;
 
   @override
@@ -1120,8 +1166,8 @@ class _DraftDetailState extends State<_DraftDetail> {
         _truncated = reply.truncated;
         _loading = false;
       });
-      widget.onShortVersions(widget.summary.reviewId,
-          reply.condensedBody.trim().isNotEmpty, reply.meta.oneLine);
+      widget.onShortVersions(
+          widget.summary.reviewId, reply.condensedBody, reply.meta.oneLine);
     } catch (e) {
       if (!mounted) return;
       // A draft with no readable body here (e.g. one minted under a different
@@ -1332,7 +1378,9 @@ class _DraftDetailState extends State<_DraftDetail> {
                     ),
                   FilledButton.tonalIcon(
                     key: const Key('fleet.detail.save'),
-                    onPressed: (_dirty && !_saving) ? _save : null,
+                    // A truncated read would overwrite the full draft (the body is
+                    // sent with every save, whichever version is edited).
+                    onPressed: (_dirty && !_saving && !_truncated) ? _save : null,
                     icon: _saving
                         ? const SizedBox(
                             width: 16,

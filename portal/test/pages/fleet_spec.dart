@@ -1067,4 +1067,25 @@ const fleetSpec = PageSpec('fleet', [
     description: 'a one line written and saved in the detail can be picked in Approve, and shows in the list',
     expectedRpc: 'agent.v1.ReviewFleetService/Approve',
   ),
+  SpecRow(
+    elementId: 'fleet.approve.preview',
+    caseClass: CaseClass.positive,
+    name: 'approve_shows_what_is_posted',
+    description: 'the Approve dialog shows the text of the chosen version',
+    expectedRpc: 'agent.v1.ReviewFleetService/GetReview',
+  ),
+  SpecRow(
+    elementId: 'fleet.approve.post',
+    caseClass: CaseClass.adversarial,
+    name: 'approve_rereads_stale_list',
+    description: 'opening Approve re-reads the draft, so a one line edited elsewhere is offered and shown',
+    expectedRpc: 'agent.v1.ReviewFleetService/GetReview',
+  ),
+  SpecRow(
+    elementId: 'fleet.detail.save',
+    caseClass: CaseClass.boundary,
+    name: 'truncated_blocks_save_on_short_tab',
+    description: 'a truncated body disables Save on the Concise tab too (the body is always sent)',
+    expectedRpc: 'local',
+  ),
 ]);

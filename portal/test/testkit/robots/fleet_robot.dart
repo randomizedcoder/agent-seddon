@@ -1,6 +1,7 @@
 import 'package:agent_portal/src/auth/capabilities.dart';
 import 'package:agent_portal/src/pages/fleet_page.dart';
 import 'package:flutter/material.dart';
+import 'package:agent_portal/src/post_choice.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 import '../fake_gateway.dart';
@@ -413,7 +414,9 @@ class FleetRobot extends Robot {
 
   /// In the Approve dialog: whether the [wire] choice can be picked.
   bool postChoiceEnabled(String wire) =>
-      (tester.widget(byKey('fleet.approve.post.$wire')) as dynamic).enabled != false;
+      (tester.widget(byKey('fleet.approve.post.$wire')) as RadioListTile<PostChoice>)
+          .enabled !=
+      false;
 
   /// In the session dialog: choose the Post menu item labelled [label].
   Future<void> pickSessionPost(String label) async {
@@ -441,9 +444,12 @@ class FleetRobot extends Robot {
   }
 
   // ── approve dialog (no controller — a plain confirm) ────────────────────────
+  /// Tap Post review; the dialog opens once the draft has been re-read.
   Future<void> openApprove() async {
     await tester.tap(byKey('fleet.detail.approve'));
     await tester.pump();
+    await pumpUntil(() => exists('fleet.approve.confirm'),
+        reason: 'the Approve dialog opens');
     await tester.pump(const Duration(milliseconds: 300));
   }
 

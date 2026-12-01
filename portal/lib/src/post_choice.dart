@@ -1,4 +1,4 @@
-import 'package:flutter/services.dart' show TextEditingValue, TextSelection;
+import 'package:flutter/services.dart' show TextEditingValue, TextRange;
 
 /// Most characters a one-line review may hold (`agent_core::MAX_EDIT_ONE_LINE_CHARS`).
 const maxOneLineChars = 280;
@@ -10,9 +10,19 @@ TextEditingValue capRunes(TextEditingValue prev, TextEditingValue next) {
   final runes = next.text.runes;
   if (runes.length <= maxOneLineChars) return next;
   final text = String.fromCharCodes(runes.take(maxOneLineChars));
+  int clamp(int i) => i < 0 ? i : (i > text.length ? text.length : i);
+  // Keep the caret and an IME's composing range where they were, cut to the text
+  // (as LengthLimitingTextInputFormatter does), so a composition isn't reset.
+  final composing = next.composing;
   return TextEditingValue(
     text: text,
-    selection: TextSelection.collapsed(offset: text.length),
+    selection: next.selection.copyWith(
+      baseOffset: clamp(next.selection.baseOffset),
+      extentOffset: clamp(next.selection.extentOffset),
+    ),
+    composing: !composing.isValid || composing.start >= text.length
+        ? TextRange.empty
+        : TextRange(start: composing.start, end: clamp(composing.end)),
   );
 }
 

@@ -1939,6 +1939,54 @@ void main() {
           expect(req.post, 'one_line');
           await robot.settle();
 
+        case 'positive_approve_shows_what_is_posted':
+          fake.listReviewsResponse = reviews([summary(id: 'r1')
+            ..hasCondensed = true
+            ..oneLine = 'LGTM: one nit.']);
+          fake.getReviewResponse = withShort('# Body');
+          await robot.load();
+          await robot.selectReview('r1');
+          await robot.openApprove();
+          await robot.pickPost('one_line');
+          expect(robot.exists('fleet.approve.preview'), isTrue);
+          expect(robot.textShown('LGTM: one nit.'), isTrue);
+          await robot.pickPost('condensed');
+          expect(robot.textShown('first point'), isTrue);
+          await robot.cancelApprove();
+          await robot.settle();
+
+        case 'adversarial_approve_rereads_stale_list':
+          // The list (and the detail's first read) know of no one line; another
+          // operator saves one before this one opens Approve.
+          fake.listReviewsResponse = reviews([summary(id: 'r1')]);
+          fake.getReviewResponse = withShort('# Body', condensed: '', oneLine: '');
+          await robot.load();
+          await robot.selectReview('r1');
+          fake.getReviewResponse =
+              withShort('# Body', condensed: '', oneLine: 'Saved by someone else.');
+          final gets = robot.log.countOf(getRpc);
+          await robot.openApprove();
+          await robot.pumpUntil(() => robot.exists('fleet.approve.preview'),
+              reason: 'the dialog opens after the re-read');
+          expect(robot.log.countOf(getRpc), greaterThan(gets));
+          expect(robot.postChoiceEnabled('one_line'), isTrue);
+          await robot.pickPost('one_line');
+          expect(robot.textShown('Saved by someone else.'), isTrue);
+          await robot.cancelApprove();
+          await robot.settle();
+
+        case 'boundary_truncated_blocks_save_on_short_tab':
+          fake.listReviewsResponse = reviews([summary(id: 'r1')]);
+          fake.getReviewResponse = withShort('# Body')..truncated = true;
+          await robot.load();
+          await robot.selectReview('r1');
+          await robot.selectVersion('Concise');
+          await robot.selectMode('Edit');
+          await robot.editCondensed('- changed\n');
+          final save = tester.widget(robot.byKey('fleet.detail.save')) as dynamic;
+          expect(save.onPressed, isNull);
+          await robot.settle();
+
         case 'negative_missing_versions_disabled':
           // The row wants the concise version, but this draft has none.
           fake.listReviewsResponse = reviews([summary(id: 'r1')]);

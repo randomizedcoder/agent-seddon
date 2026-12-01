@@ -385,4 +385,8 @@ The portal's Fleet tab ([`fleet_page.dart`](../../../portal/lib/src/pages/fleet_
   update until the draft is posted, so the page keeps the short versions each detail read found
   and the Approve dialog and the list row use those: a one line just written can be posted.
   The one-line editor caps at 280 Unicode scalar values (the agent's unit), not graphemes.
+- **Approve re-reads the draft** before its dialog opens, so the offered versions are current
+  even when another operator edited them, and the dialog shows the chosen version's text
+  (`fleet.approve.preview`). Save is disabled on a truncated read from every tab, since the body
+  is sent with every save.
 
