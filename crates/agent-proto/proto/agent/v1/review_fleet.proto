@@ -234,6 +234,10 @@ message GetReviewReply {
   // The condensed review: up to nine `- …` bullet lines, at most 4 KiB. Empty when the
   // draft has none.
   string condensed_body = 4;
+  // The full body was edited after the condensed review was made, so it may not match.
+  bool condensed_stale = 5;
+  // SHA-256 (lowercase hex) of `body`. Send it back as `expected_body_sha256` when saving.
+  string body_sha256 = 6;
 }
 
 // Rewrite a draft's markdown body in place (review-fleet C14, the portal's GitHub-style edit).
@@ -244,15 +248,26 @@ message GetReviewReply {
 // or reopen a draft that was set aside).
 message UpdateReviewRequest {
   string review_id = 1;
+  // Always sent: the whole body. Resend the current one to edit only a short version.
   string body = 2;
+  // Absent leaves the condensed review alone; "" clears it.
+  optional string condensed_body = 3;
+  // `GetReviewReply.body_sha256` of the body the edit started from. A mismatch is
+  // `status = "conflict"` and nothing is written; empty skips the check.
+  string expected_body_sha256 = 4;
+  // Absent leaves the one-line review alone; "" clears it. One line, at most 280 characters.
+  optional string one_line = 5;
 }
 
 // The outcome of an UpdateReview. `status` is one of:
 //   "updated"   — the body was rewritten.
 //   "not_found" — no persisted draft for this `review_id`.
 //   "locked"    — the draft is `posted`/`approved`/`skipped` and cannot be edited.
+//   "conflict"  — the body changed since `expected_body_sha256` was read; nothing written.
 message UpdateReviewReply {
   string status = 1;
+  // The draft's condensed-stale flag after the save.
+  bool condensed_stale = 2;
 }
 
 // Skip a review draft: it is never posted, and leaves the default review list. Shares

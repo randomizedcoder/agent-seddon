@@ -308,6 +308,14 @@ every `[` outside code, so a `[1]: https://…` definition in the full review ca
 them into links. A draft from before condensing has no short versions and posts in full. The
 `fleet.approve` span records the version posted.
 
+**The short versions are editable.** `UpdateReview` takes an optional `condensed_body` and
+`one_line` (absent leaves a field alone, `""` clears it) next to the always-sent `body`, and an
+`expected_body_sha256`: the `GetReviewReply.body_sha256` the edit started from. A mismatch
+answers `conflict` and writes nothing, so a stale resend can't revert someone else's save.
+Edits go to a sidecar next to the draft (`<draft>.md.short.json`), which GetReview and Approve
+read over the record, and to a draft row for the list. Editing the full body marks the
+condensed review stale (`condensed_stale`, in both replies) until it is edited too.
+
 **Review session tools are rooted at the PR.** Grounding reads the worktree, and so must the
 model's own tools. The orchestrator passes a
 [`ReviewWorkspace`](../../crates/agent-core/src/lib.rs) `{ worktree, repo }` (the per-review

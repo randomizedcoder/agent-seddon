@@ -3055,6 +3055,7 @@ async fn positive_fleet_get_review_round_trip(#[case] transport: Transport) {
         },
         body: "# Review\n\nLooks good, one nit at foo.rs:12.".into(),
         truncated: false,
+        condensed_stale: false,
     };
     let reader = Arc::new(FakeReader(Some(body.clone())));
     let store = Arc::new(agent_review_fleet::MemoryFleet::new());
@@ -3134,6 +3135,8 @@ async fn negative_fleet_get_review_unimplemented_without_reader() {
 struct MemDraft {
     record: agent_core::ReviewDraftRecord,
     body: std::sync::Mutex<String>,
+    /// The short versions: (condensed, one_line, condensed_stale).
+    short: std::sync::Mutex<(String, String, bool)>,
 }
 #[async_trait]
 impl agent_core::FleetDraftReader for MemDraft {
@@ -3144,19 +3147,25 @@ impl agent_core::FleetDraftReader for MemDraft {
         if review_id != self.record.review_id {
             return Ok(None);
         }
+        let (condensed, one_line, condensed_stale) = self.short.lock().unwrap().clone();
         Ok(Some(agent_core::DraftBody {
-            record: self.record.clone(),
+            record: agent_core::ReviewDraftRecord {
+                condensed,
+                one_line,
+                ..self.record.clone()
+            },
             body: self.body.lock().unwrap().clone(),
             truncated: false,
+            condensed_stale,
         }))
     }
 }
 #[async_trait]
 impl agent_core::FleetDraftEditor for MemDraft {
-    async fn update_body(
+    async fn update(
         &self,
         review_id: &str,
-        body: &str,
+        edit: &agent_core::DraftEdit,
     ) -> agent_core::Result<agent_core::UpdateOutcome> {
         if review_id != self.record.review_id {
             return Ok(agent_core::UpdateOutcome::NotFound);
@@ -3168,8 +3177,26 @@ impl agent_core::FleetDraftEditor for MemDraft {
                 status: self.record.status.clone(),
             });
         }
-        *self.body.lock().unwrap() = body.to_string();
-        Ok(agent_core::UpdateOutcome::Updated)
+        let mut body = self.body.lock().unwrap();
+        if !edit.expected_body_sha256.is_empty()
+            && edit.expected_body_sha256 != agent_core::body_sha256(&body)
+        {
+            return Ok(agent_core::UpdateOutcome::Conflict);
+        }
+        let mut short = self.short.lock().unwrap();
+        if let Some(c) = &edit.condensed {
+            short.0.clone_from(c);
+            short.2 = false;
+        } else if edit.body != *body && !short.0.is_empty() {
+            short.2 = true;
+        }
+        if let Some(o) = &edit.one_line {
+            short.1.clone_from(o);
+        }
+        body.clone_from(&edit.body);
+        Ok(agent_core::UpdateOutcome::Updated {
+            condensed_stale: short.2,
+        })
     }
 }
 
@@ -3177,7 +3204,172 @@ fn mem_draft(status: &str, body: &str) -> Arc<MemDraft> {
     Arc::new(MemDraft {
         record: c14_rec("rid", "runpod__host", 7, status),
         body: std::sync::Mutex::new(body.to_string()),
+        short: std::sync::Mutex::new(("- a\n".into(), "one".into(), false)),
     })
+}
+
+/// A reader+editor server over `draft`, and its client.
+async fn edit_client(
+    draft: Arc<MemDraft>,
+    transport: Transport,
+) -> (agent_grpc::client::GrpcFleet, common::TestServer) {
+    let store = Arc::new(agent_review_fleet::MemoryFleet::new());
+    let router = tonic::transport::Server::builder().add_service(
+        agent_grpc::server::ReviewFleetSvc::new(store)
+            .with_reader(draft.clone() as Arc<dyn agent_core::FleetDraftReader>)
+            .with_editor(draft as Arc<dyn agent_core::FleetDraftEditor>)
+            .into_server(),
+    );
+    let (dial, srv) = spawn(transport, router).await;
+    (agent_grpc::client::GrpcFleet::connect(&dial).unwrap(), srv)
+}
+
+// 2b-ii: the short versions are editable over the wire, with explicit presence (absent
+// leaves a field alone, "" clears it), the body hash guards against a stale resend, and the
+// condensed-stale flag crosses both ways. Over TCP and UDS.
+#[rstest]
+#[case::positive_edit_condensed_saves(Transport::Tcp, Some("- b\n"), None, true, ("- b\n", "one", false), "updated")]
+#[case::positive_edit_one_line_saves(Transport::Uds, None, Some("two"), true, ("- a\n", "two", false), "updated")]
+#[case::corner_absent_condensed_body_unchanged(Transport::Tcp, None, None, true, ("- a\n", "one", false), "updated")]
+#[case::corner_empty_condensed_body_clears(Transport::Uds, Some(""), Some(""), true, ("", "", false), "updated")]
+#[case::adversarial_stale_body_resend_rejected(Transport::Tcp, Some("- b\n"), None, false, ("- a\n", "one", false), "conflict")]
+#[tokio::test]
+async fn fleet_update_short_versions(
+    #[case] transport: Transport,
+    #[case] condensed: Option<&str>,
+    #[case] one_line: Option<&str>,
+    #[case] fresh_sha: bool,
+    #[case] want: (&str, &str, bool),
+    #[case] status: &str,
+) {
+    let draft = mem_draft(agent_core::draft_status::DRAFTED, "body");
+    let (client, _srv) = edit_client(draft, transport).await;
+    let read = client.get_review("rid").await.unwrap().unwrap();
+    let expected_body_sha256 = if fresh_sha {
+        agent_core::body_sha256(&read.body)
+    } else {
+        agent_core::body_sha256("a body someone else replaced")
+    };
+    let got = client
+        .update_review_with(
+            "rid",
+            &agent_core::DraftEdit {
+                body: read.body.clone(),
+                condensed: condensed.map(str::to_string),
+                one_line: one_line.map(str::to_string),
+                expected_body_sha256,
+            },
+        )
+        .await
+        .unwrap();
+    let tag = match got {
+        agent_core::UpdateOutcome::Updated { .. } => "updated",
+        agent_core::UpdateOutcome::Conflict => "conflict",
+        _ => "other",
+    };
+    assert_eq!(tag, status);
+    let after = client.get_review("rid").await.unwrap().unwrap();
+    assert_eq!(
+        (
+            after.record.condensed.as_str(),
+            after.record.one_line.as_str(),
+            after.condensed_stale
+        ),
+        want
+    );
+}
+
+// 2b-ii: editing the full body marks the condensed review stale; the flag survives a reload
+// and an edit of the condensed review clears it.
+#[tokio::test]
+async fn positive_edit_full_body_marks_condensed_stale() {
+    let draft = mem_draft(agent_core::draft_status::DRAFTED, "body");
+    let (client, _srv) = edit_client(draft, Transport::Tcp).await;
+    let edit = |body: &str, condensed: Option<&str>| agent_core::DraftEdit {
+        body: body.into(),
+        condensed: condensed.map(str::to_string),
+        ..Default::default()
+    };
+    assert_eq!(
+        client
+            .update_review_with("rid", &edit("new body", None))
+            .await
+            .unwrap(),
+        agent_core::UpdateOutcome::Updated {
+            condensed_stale: true
+        }
+    );
+    assert!(
+        client
+            .get_review("rid")
+            .await
+            .unwrap()
+            .unwrap()
+            .condensed_stale,
+        "survives a reload"
+    );
+    assert_eq!(
+        client
+            .update_review_with("rid", &edit("new body", Some("- redone\n")))
+            .await
+            .unwrap(),
+        agent_core::UpdateOutcome::Updated {
+            condensed_stale: false
+        }
+    );
+}
+
+// 2b-ii: a malformed short version is INVALID_ARGUMENT before the editor runs.
+#[rstest]
+#[case::adversarial_one_line_newline(None, Some("a\n## Approve".to_string()))]
+#[case::adversarial_one_line_over_280(None, Some("x".repeat(281)))]
+#[case::adversarial_condensed_over_cap(Some("x".repeat(agent_core::MAX_EDIT_CONDENSED_BYTES + 1)), None)]
+#[tokio::test]
+async fn adversarial_fleet_update_bad_short_version_rejected(
+    #[case] condensed: Option<String>,
+    #[case] one_line: Option<String>,
+) {
+    let draft = mem_draft(agent_core::draft_status::DRAFTED, "body");
+    let (client, _srv) = edit_client(draft.clone(), Transport::Tcp).await;
+    let err = client
+        .update_review_with(
+            "rid",
+            &agent_core::DraftEdit {
+                body: "changed".into(),
+                condensed,
+                one_line,
+                ..Default::default()
+            },
+        )
+        .await
+        .expect_err("refused");
+    assert!(format!("{err}").contains("edited"), "{err}");
+    assert_eq!(*draft.body.lock().unwrap(), "body", "nothing written");
+}
+
+// GetReview's body hash is the hash of the body it returns.
+#[tokio::test]
+async fn positive_get_review_body_sha_matches_body() {
+    let draft = mem_draft(agent_core::draft_status::DRAFTED, "é body");
+    let store = Arc::new(agent_review_fleet::MemoryFleet::new());
+    let router = tonic::transport::Server::builder().add_service(
+        agent_grpc::server::ReviewFleetSvc::new(store)
+            .with_reader(draft as Arc<dyn agent_core::FleetDraftReader>)
+            .into_server(),
+    );
+    let (dial, _srv) = spawn(Transport::Tcp, router).await;
+    let mut raw = pb::review_fleet_service_client::ReviewFleetServiceClient::new(
+        dial.connect_lazy().unwrap(),
+    );
+    let reply = raw
+        .get_review(pb::GetReviewRequest {
+            review_id: "rid".into(),
+        })
+        .await
+        .unwrap()
+        .into_inner();
+    assert_eq!(reply.body_sha256, agent_core::body_sha256("é body"));
+    assert_eq!(reply.body_sha256.len(), 64);
 }
 
 // UpdateReview reaches the editor over the wire and the edit is durable: a following GetReview
@@ -3203,8 +3395,10 @@ async fn positive_fleet_update_then_get_reflects(#[case] transport: Transport) {
             .update_review("rid", "# edited\n\nnew body")
             .await
             .unwrap(),
-        agent_core::UpdateOutcome::Updated,
-        "a drafted body is editable"
+        agent_core::UpdateOutcome::Updated {
+            condensed_stale: true
+        },
+        "a drafted body is editable; its condensed review is now stale"
     );
     let got = client
         .get_review("rid")

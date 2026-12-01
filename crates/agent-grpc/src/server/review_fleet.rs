@@ -593,11 +593,14 @@ impl pb::review_fleet_service_server::ReviewFleetService for ReviewFleetSvc {
                 .map_err(|e| status_from_error(&e))?
                 .ok_or_else(|| Status::not_found("no persisted draft for this review_id"))?;
             let condensed_body = body.record.condensed.clone();
+            let body_sha256 = agent_core::body_sha256(&body.body);
             Ok(Response::new(pb::GetReviewReply {
                 meta: Some(summary_from_record(body.record)),
                 body: body.body,
                 truncated: body.truncated,
                 condensed_body,
+                condensed_stale: body.condensed_stale,
+                body_sha256,
             }))
         }
         .instrument(sp);
@@ -624,18 +627,31 @@ impl pb::review_fleet_service_server::ReviewFleetService for ReviewFleetSvc {
         };
         let work = async move {
             let req = request.into_inner();
+            let edit = agent_core::DraftEdit {
+                body: req.body,
+                condensed: req.condensed_body,
+                one_line: req.one_line,
+                expected_body_sha256: req.expected_body_sha256,
+            };
+            // A malformed short version is the caller's fault, refused before any lookup.
+            edit.validate()
+                .map_err(|e| Status::invalid_argument(e.to_string()))?;
             let outcome = editor
-                .update_body(&req.review_id, &req.body)
+                .update(&req.review_id, &edit)
                 .await
                 .map_err(|e| status_from_error(&e))?;
-            // NotFound/Locked are ordinary outcomes (a total reply), not transport errors — the
-            // caller reads `status`; only a genuine fault (over-cap, unwritable) is an `Err`.
-            let status = match outcome {
-                UpdateOutcome::Updated => "updated".to_string(),
-                UpdateOutcome::NotFound => "not_found".to_string(),
-                UpdateOutcome::Locked { .. } => "locked".to_string(),
+            // NotFound/Locked/Conflict are ordinary outcomes (a total reply), not transport
+            // errors — the caller reads `status`; only a genuine fault is an `Err`.
+            let (status, condensed_stale) = match outcome {
+                UpdateOutcome::Updated { condensed_stale } => ("updated", condensed_stale),
+                UpdateOutcome::NotFound => ("not_found", false),
+                UpdateOutcome::Locked { .. } => ("locked", false),
+                UpdateOutcome::Conflict => ("conflict", false),
             };
-            Ok(Response::new(pb::UpdateReviewReply { status }))
+            Ok(Response::new(pb::UpdateReviewReply {
+                status: status.to_string(),
+                condensed_stale,
+            }))
         }
         .instrument(sp);
         super::run_scoped(key, work).await

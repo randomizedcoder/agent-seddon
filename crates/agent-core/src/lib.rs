@@ -7169,6 +7169,64 @@ pub struct DraftBody {
     pub record: ReviewDraftRecord,
     pub body: String,
     pub truncated: bool,
+    /// The full body was edited after the condensed review was made, so it may no longer
+    /// match (2b-ii). Editing the condensed review clears it.
+    pub condensed_stale: bool,
+}
+
+/// The SHA-256 of a draft body as returned by a read, in lowercase hex. An edit sends back
+/// the one it started from, so a save over someone else's newer body is refused.
+pub fn body_sha256(body: &str) -> String {
+    use sha2::Digest;
+    sha2::Sha256::digest(body.as_bytes())
+        .iter()
+        .map(|b| format!("{b:02x}"))
+        .collect()
+}
+
+/// Most bytes an edited condensed review may hold.
+pub const MAX_EDIT_CONDENSED_BYTES: usize = 8 * 1024;
+/// Most characters an edited one-line review may hold.
+pub const MAX_EDIT_ONE_LINE_CHARS: usize = 280;
+
+/// One save from the draft editor. `body` is always sent (the wire can't tell an absent
+/// body from an empty one); the short versions are `None` when left alone. A non-empty
+/// `expected_body_sha256` must match the current body or the save is a
+/// [`UpdateOutcome::Conflict`]; empty keeps last-writer-wins for older clients.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct DraftEdit {
+    pub body: String,
+    pub condensed: Option<String>,
+    pub one_line: Option<String>,
+    pub expected_body_sha256: String,
+}
+
+impl DraftEdit {
+    /// Fail closed on an over-long short version or a one line that isn't one line. The
+    /// body's own cap is the editor's.
+    pub fn validate(&self) -> Result<()> {
+        if let Some(c) = &self.condensed {
+            if c.len() > MAX_EDIT_CONDENSED_BYTES {
+                return Err(Error::Fleet(format!(
+                    "edited condensed review is {} bytes, over the {MAX_EDIT_CONDENSED_BYTES}-byte cap",
+                    c.len()
+                )));
+            }
+        }
+        if let Some(o) = &self.one_line {
+            if o.chars().count() > MAX_EDIT_ONE_LINE_CHARS {
+                return Err(Error::Fleet(format!(
+                    "edited one-line review is over {MAX_EDIT_ONE_LINE_CHARS} characters"
+                )));
+            }
+            if o.contains(['\n', '\r']) {
+                return Err(Error::Fleet(
+                    "edited one-line review must be a single line".into(),
+                ));
+            }
+        }
+        Ok(())
+    }
 }
 
 /// Reads a persisted draft's rendered markdown body by id (review-fleet C14). A seam kept
@@ -7183,14 +7241,18 @@ pub trait FleetDraftReader: Send + Sync {
     async fn read_body(&self, review_id: &str) -> Result<Option<DraftBody>>;
 }
 
-/// The outcome of a [`FleetDraftEditor::update_body`] (review-fleet C14). A total,
+/// The outcome of a [`FleetDraftEditor::update`] (review-fleet C14). A total,
 /// non-transport result: `NotFound`/`Locked` are ordinary outcomes (not errors), so the RPC
 /// stays a plain reply; a genuine fault (unwritable file, path escaping the workspace, a body
 /// over the cap) is an `Err` instead.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum UpdateOutcome {
-    /// The body was rewritten in place.
-    Updated,
+    /// The edit was saved. `condensed_stale` is the draft's flag after it (see
+    /// [`DraftBody::condensed_stale`]).
+    Updated { condensed_stale: bool },
+    /// The body changed since the editor read it (`expected_body_sha256` didn't match):
+    /// nothing was written.
+    Conflict,
     /// No persisted draft for this `review_id`.
     NotFound,
     /// The draft is `posted`/`approved` and cannot be edited — carries the current status.
@@ -7206,9 +7268,10 @@ pub enum UpdateOutcome {
 /// separate [`FleetApprover`] gesture.
 #[async_trait]
 pub trait FleetDraftEditor: Send + Sync {
-    /// Rewrite the `.md` body of the draft `review_id` to `body`. Returns [`UpdateOutcome`];
-    /// fails only on a genuine fault (over-cap body, unwritable file, path escape).
-    async fn update_body(&self, review_id: &str, body: &str) -> Result<UpdateOutcome>;
+    /// Save `edit` to the draft `review_id`: its `.md` body, and the condensed and one-line
+    /// reviews when given. Returns [`UpdateOutcome`]; fails only on a genuine fault (an
+    /// over-cap or invalid field, an unwritable file, a path escape).
+    async fn update(&self, review_id: &str, edit: &DraftEdit) -> Result<UpdateOutcome>;
 }
 
 /// The outcome of an [`FleetApprover::approve`] (review-fleet C17). A total,
@@ -8638,6 +8701,40 @@ mod tests {
         assert!(
             got.is_none(),
             "default draft_by_id reports no persisted draft"
+        );
+    }
+
+    /// desc: 2b-ii — an edit's short versions are bounded and the one line stays one line.
+    /// expect: whether `DraftEdit::validate` accepts it.
+    #[rstest]
+    #[case::positive_none(None, None, true)]
+    #[case::boundary_one_line_280(None, Some("x".repeat(MAX_EDIT_ONE_LINE_CHARS)), true)]
+    #[case::boundary_one_line_281(None, Some("x".repeat(MAX_EDIT_ONE_LINE_CHARS + 1)), false)]
+    #[case::corner_one_line_280_multibyte(None, Some("é".repeat(MAX_EDIT_ONE_LINE_CHARS)), true)]
+    #[case::boundary_condensed_at_cap(Some("x".repeat(MAX_EDIT_CONDENSED_BYTES)), None, true)]
+    #[case::boundary_condensed_over_cap(Some("x".repeat(MAX_EDIT_CONDENSED_BYTES + 1)), None, false)]
+    #[case::corner_empty_clears(Some(String::new()), Some(String::new()), true)]
+    #[case::adversarial_one_line_newline(None, Some("a\n## Approve".into()), false)]
+    #[case::adversarial_one_line_carriage_return(None, Some("a\rb".into()), false)]
+    fn draft_edit_validate_cases(
+        #[case] condensed: Option<String>,
+        #[case] one_line: Option<String>,
+        #[case] ok: bool,
+    ) {
+        let edit = DraftEdit {
+            condensed,
+            one_line,
+            ..Default::default()
+        };
+        assert_eq!(edit.validate().is_ok(), ok);
+    }
+
+    /// desc: the body hash is SHA-256 in lowercase hex. expect: the known digest.
+    #[test]
+    fn positive_body_sha256_known_digest() {
+        assert_eq!(
+            body_sha256(""),
+            "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
         );
     }
 }
