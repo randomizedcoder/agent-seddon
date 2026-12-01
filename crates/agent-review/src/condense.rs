@@ -168,6 +168,8 @@ fn condense_prompt(p: CondenseParams) -> String {
 /// `RouteRole::Summarize`, so a task router can send it to the strong tier.
 pub fn condense_request(narrative: &str, p: CondenseParams) -> CompletionRequest {
     let narrative = &narrative[..narrative.floor_char_boundary(MAX_NARRATIVE_BYTES)];
+    // The model never sees a secret the review quoted (the draft itself is redacted too).
+    let narrative = crate::redact(narrative);
     CompletionRequest {
         messages: vec![
             Message::system(condense_prompt(p)),
@@ -210,7 +212,8 @@ pub fn clamp_condensed(v: &Value, p: CondenseParams) -> Result<Condensed, Conden
         let s = item
             .as_str()
             .ok_or(CondenseError::Shape("a bullet is not a string"))?;
-        let line = clean_line(s, p.max_line_chars);
+        // Redact before cleaning, so a cut can't leave a token too short to match.
+        let line = clean_line(&crate::redact(s), p.max_line_chars);
         if !line.is_empty() && bullets.len() < p.max_bullets {
             bullets.push(line);
         }
@@ -220,7 +223,7 @@ pub fn clamp_condensed(v: &Value, p: CondenseParams) -> Result<Condensed, Conden
     }
     Ok(Condensed {
         bullets,
-        one_line: clean_line(one_line, ONE_LINE_MAX_CHARS),
+        one_line: clean_line(&crate::redact(one_line), ONE_LINE_MAX_CHARS),
     })
 }
 

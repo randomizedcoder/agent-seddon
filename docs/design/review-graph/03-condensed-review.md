@@ -313,6 +313,10 @@ What Approve posts. Departures from [Posting](#posting):
   review. Stored short versions therefore contain `\[`.
 - **The list marker (#738 carry)** is one constant, `agent_core::CONDENSED_LIST_MARKER`, used by
   the SQL test, the client and posting; `record_draft` refuses to save it (logs, clears the field).
+- **Redaction.** The full draft is redacted at render (C13), but the short versions came from
+  the raw narrative. Now the narrative is redacted before the condense call, and every bullet and
+  the one line are redacted again before the clamp, so a token the model repeats or invents in
+  its reply is never stored or posted (`adversarial_token_never_posted`, every `PostVersion`).
 - **Not yet:** the editing half (2b-ii: `UpdateReview` of the short versions,
   `expected_body_sha256`, `condensed_stale`) and the portal (2c). Supersede still builds its row
   inline (it clones a by-id record, so it never sees the marker).

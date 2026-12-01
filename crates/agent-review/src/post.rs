@@ -268,6 +268,33 @@ mod tests {
         assert!(got.text.starts_with(starts), "{:?}", got.text);
     }
 
+    /// desc: a token the model put in its condense reply is redacted when the reply is
+    /// clamped, so no version posts it; and the narrative is redacted before the model
+    /// sees it.
+    /// expect: no version's text contains the token.
+    #[rstest]
+    #[case::adversarial_github_pat("ghp_abcdefghijklmnopqrstuvwxyz0123")]
+    #[case::adversarial_slack_token("xoxb-1234567890-abcdefghij")]
+    #[case::adversarial_gitlab_token("glpat-abcdefghijklmnop1234")]
+    fn adversarial_token_never_posted(#[case] token: &str) {
+        use crate::condense::{clamp_condensed, condense_request, CondenseParams};
+        let p = CondenseParams::default();
+        let reply = serde_json::json!({
+            "bullets": [format!("leaked {token} here"), format!("`{token}`")],
+            "one_line": format!("token {token}"),
+        });
+        let c = clamp_condensed(&reply, p).expect("clamps");
+        let full = crate::redact(&format!("# Review\n\nfull {token}"));
+        for v in PostVersion::ALL {
+            let got = post_body(v, &full, &c.markdown(), &c.one_line).text;
+            assert!(!got.contains(token), "{v:?}: {got}");
+        }
+        let req = condense_request(&format!("the review quotes {token}"), p);
+        let sent = format!("{:?}", req.messages);
+        assert!(!sent.contains(token), "the model never sees it: {sent}");
+        assert!(sent.contains("[REDACTED]"));
+    }
+
     /// desc: `both` is the bullets, then the full review in one collapsed block.
     /// expect: the exact comment.
     #[test]
