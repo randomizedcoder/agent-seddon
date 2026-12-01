@@ -319,7 +319,37 @@ fn neutralize(line: &str) -> String {
         return String::new();
     }
     // A removed tag leaves a double space.
-    trimmed.split_whitespace().collect::<Vec<_>>().join(" ")
+    let joined = trimmed.split_whitespace().collect::<Vec<_>>().join(" ");
+    escape_brackets(&joined)
+}
+
+/// Escape each unescaped `[` outside code spans as `\[`. A short version may be posted
+/// next to the full review, whose `[1]: https://…` definition would otherwise turn a
+/// `[text][1]` or a bare `[1]` here into a live link. Code spans render `\[` literally, so
+/// they are left alone.
+fn escape_brackets(line: &str) -> String {
+    if !line.contains('[') {
+        return line.to_string();
+    }
+    let mut out = String::with_capacity(line.len() + 8);
+    for seg in segments(line) {
+        match seg {
+            Seg::Code(c) => out.push_str(c),
+            Seg::Text(t) => {
+                let b = t.as_bytes();
+                for (i, ch) in t.char_indices() {
+                    if ch == '[' {
+                        let escapes = b[..i].iter().rev().take_while(|&&c| c == b'\\').count();
+                        if escapes % 2 == 0 {
+                            out.push('\\');
+                        }
+                    }
+                    out.push(ch);
+                }
+            }
+        }
+    }
+    out
 }
 
 fn neutralize_text(t: &str, fence: &str) -> String {
@@ -502,7 +532,7 @@ mod tests {
         "`http://evil`"
     )]
     // desc: a nested-paren link the regex can't take. expect: `](` broken, URL inert.
-    #[case::adversarial_nested_paren_link("[t](https://x/(a))", 200, "[t] (`https://x/(a))`")]
+    #[case::adversarial_nested_paren_link("[t](https://x/(a))", 200, r"\[t] (`https://x/(a))`")]
     // desc: raw HTML with a handler. expect: the tag removed.
     #[case::adversarial_html_tag_in_bullet("x <img src=x onerror=alert(1)> y", 200, "x y")]
     // desc: a details tag pair. expect: removed, text kept.
@@ -555,6 +585,17 @@ mod tests {
     #[case::negative_only_markers(" - # > ", 200, "")]
     // desc: a 1 MB string. expect: capped at the budget.
     #[case::adversarial_huge_string(&"b".repeat(1 << 20), 200, &format!("{}…", "b".repeat(199)))]
+    // desc: a reference link whose definition could come from the full review it is
+    // posted beside. expect: every `[` escaped, so neither half can resolve.
+    #[case::adversarial_reference_link_escaped("see [docs][1]", 200, r"see \[docs]\[1]")]
+    // desc: a shortcut reference (`[1]` alone resolves too). expect: escaped.
+    #[case::adversarial_shortcut_reference_escaped("see [1]", 200, r"see \[1]")]
+    // desc: an escaped backslash leaves the bracket live. expect: the bracket escaped.
+    #[case::adversarial_escaped_backslash_then_bracket(r"a \\[x]", 200, r"a \\\[x]")]
+    // desc: an already-escaped bracket. expect: unchanged, not double-escaped.
+    #[case::corner_escaped_bracket_kept(r"a \[x]", 200, r"a \[x]")]
+    // desc: a bracket in a code span renders literally. expect: untouched.
+    #[case::corner_bracket_in_code_span_kept("use `v[0]` here", 200, "use `v[0]` here")]
     fn clean_line_cases(#[case] input: &str, #[case] max: usize, #[case] want: &str) {
         let got = clean_line(input, max);
         assert_eq!(got, want);

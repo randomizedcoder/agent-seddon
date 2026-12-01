@@ -87,8 +87,18 @@ impl GrpcFleet {
     /// history) answers `UNIMPLEMENTED`. The wire `status` string is mapped back to the
     /// [`ApproveOutcome`]; an unrecognized status is a protocol fault (`Err`).
     pub async fn approve(&self, review_id: &str) -> Result<ApproveOutcome> {
+        self.approve_as(review_id, None).await
+    }
+
+    /// Approve, posting `post` instead of the row's choice (`None` keeps the row's).
+    pub async fn approve_as(
+        &self,
+        review_id: &str,
+        post: Option<agent_core::PostVersion>,
+    ) -> Result<ApproveOutcome> {
         let req = pb::ApproveRequest {
             review_id: review_id.to_string(),
+            post: post.map(|p| p.as_str().to_string()).unwrap_or_default(),
         };
         let resp = unary!(self, approve, req)
             .map_err(status_to_err)?
@@ -264,7 +274,7 @@ fn record_from_summary(s: pb::ReviewSummary) -> ReviewDraftRecord {
         // A summary says only whether there is a condensed review; GetReview carries the
         // text. Keep the history list's `…` marker, so `is_empty()` means the same.
         condensed: if s.has_condensed {
-            "…".into()
+            agent_core::CONDENSED_LIST_MARKER.into()
         } else {
             String::new()
         },

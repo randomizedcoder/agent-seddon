@@ -67,6 +67,10 @@ message FleetSession {
   repeated string pr_authors = 17;
   // Most PRs one poll reviews: the newest matching (0 ⇒ the poll cap; clamped to 64).
   uint32 max_prs = 18;
+  // What Approve posts for this row's drafts: "full" (or empty), "condensed", "one_line"
+  // or "both" (the condensed bullets, then the full review collapsed). Anything else is
+  // rejected.
+  string post = 19;
 }
 
 // A fleet row's repo index status (review-graph 5a). Mirrors
@@ -145,6 +149,9 @@ message ReviewNowReply {
 // without an explicit Approve call. Idempotent: a draft already `posted` is a no-op.
 message ApproveRequest {
   string review_id = 1;
+  // Overrides the row's `post` for this approval: "full", "condensed", "one_line" or
+  // "both". Empty keeps the row's choice; anything else is INVALID_ARGUMENT.
+  string post = 2;
 }
 
 // The outcome of an Approve. `status` is one of:

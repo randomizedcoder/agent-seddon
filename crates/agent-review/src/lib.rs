@@ -18,6 +18,7 @@ mod gochecks;
 mod gomod;
 mod nearby;
 mod orchestrator;
+pub mod post;
 mod repo_facts;
 mod risk;
 mod salience;

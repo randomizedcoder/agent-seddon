@@ -292,3 +292,28 @@ Where it departs from the design above:
   `has_condensed` flag or a check in `record_draft`, one shared marker constant, supersede through
   the same status-row helper); and decide reference-style links (`[text][1]`) before posting the
   condensed text next to the full body, whose `[1]: https://…` definition could activate them.
+
+## As-built 2b-i
+
+What Approve posts. Departures from [Posting](#posting):
+
+- **A fourth choice, `one_line`.** `FleetSession.post` is a string (`""`/`full`, `condensed`,
+  `one_line`, `both`) checked by `validate()`, like `backend`, so the infallible proto conversion
+  needs no error path; `post_version()` reads it as `PostVersion`. Proto: `FleetSession.post = 19`,
+  `ApproveRequest.post = 2` (empty keeps the row's; unknown is `INVALID_ARGUMENT` before the
+  approver runs). `FleetApprover::approve` gains `post: Option<PostVersion>`.
+- **Fallbacks.** `one_line` empty → the bullets (`one_line_empty`) → the full review;
+  `condensed`/`both` empty → the full review (`condensed_empty`). The list marker counts as empty.
+- **`both`.** Besides the escape and the size budget designed above, a code fence the full review
+  leaves open is closed (same character, same length), since an open fence would read the
+  wrapper's `</details>` as code. The budget is computed after escaping, and a long closing fence
+  re-cuts.
+- **Reference links (#738 carry).** The clamp escapes every unescaped `[` outside code spans, so
+  `[text][1]` or a bare `[1]` in a short version can't resolve against a definition in the full
+  review. Stored short versions therefore contain `\[`.
+- **The list marker (#738 carry)** is one constant, `agent_core::CONDENSED_LIST_MARKER`, used by
+  the SQL test, the client and posting; `record_draft` refuses to save it (logs, clears the field).
+- **Not yet:** the editing half (2b-ii: `UpdateReview` of the short versions,
+  `expected_body_sha256`, `condensed_stale`) and the portal (2c). Supersede still builds its row
+  inline (it clones a by-id record, so it never sees the marker).
+

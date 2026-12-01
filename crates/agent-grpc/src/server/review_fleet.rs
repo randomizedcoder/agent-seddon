@@ -387,9 +387,19 @@ impl pb::review_fleet_service_server::ReviewFleetService for ReviewFleetSvc {
             ));
         };
         let work = async move {
-            let review_id = request.into_inner().review_id;
+            let req = request.into_inner();
+            let review_id = req.review_id;
+            // An explicit choice overrides the row's; an unknown one is refused, not guessed.
+            let post = match req.post.as_str() {
+                "" => None,
+                other => Some(agent_core::PostVersion::parse(other).ok_or_else(|| {
+                    Status::invalid_argument(
+                        "post must be one of full, condensed, one_line, both (or empty)",
+                    )
+                })?),
+            };
             let outcome = approver
-                .approve(&review_id, approver_label.as_deref())
+                .approve(&review_id, approver_label.as_deref(), post)
                 .await
                 .map_err(|e| status_from_error(&e))?;
             // NotFound/AlreadyPosted are ordinary outcomes (a total reply), not transport
